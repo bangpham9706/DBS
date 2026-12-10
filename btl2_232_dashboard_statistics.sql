@@ -43,6 +43,19 @@
 --   hien (so = 0) khi khong co loc ngay; khi co @TuNgay/@DenNgay, chuyen khoa
 --   khong co lich trong khoang se bi loc boi dieu kien ngay (dung y nghia
 --   thong ke theo ky).
+-- NGU NGHIA CAC CHI SO (quan trong khi doc bao cao):
+--   * TiLeHoanThanhPhanTram: mau so la TONG SO lich hen trong nhom, BAO GOM
+--     ca lich 'Da huy' (COUNT(lh.MA_LICH_HEN)); tu so chi dem 'Hoan thanh'.
+--     Vi vay ti le nay giam khi co lich huy, khong phai ti le tren lich con
+--     hieu luc.
+--   * HAVING doanh thu (@DoanhThuToiThieu) dung TONG THANH TOAN DA LAP
+--     (billed): SUM(v_HoaDon.TONG_THANH_TOAN) tren moi hoa don trong nhom,
+--     ke ca chua thanh toan/hoan tien; khong phai TongThanhToanDaThu (chi
+--     hoa don 'Da thanh toan').
+--   * SoBacSi khi co loc ngay (@TuNgay/@DenNgay): la so bac si HOAT DONG
+--     trong ky (co khung gio/ca trong khoang loc sau khi ap dieu kien ngay),
+--     khong phai tong so bac si cua chuyen khoa; khi khong loc ngay no la
+--     tong so bac si cua chuyen khoa.
 -- ============================================================================
 
 SET QUOTED_IDENTIFIER ON;

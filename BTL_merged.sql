@@ -28,8 +28,11 @@
 --   LA_NGUOI_KIEM_DUYET) vì 8C không biểu diễn được quản trị viên kiêm cả hai vai trò.
 --   CHECK row-local CK_TK_PHAN_LOAI thi hành total/disjoint/overlap ngay trong CREATE TABLE.
 --   Thuộc tính dẫn xuất (số sao trung bình,
--- tổng thanh toán, tổng tiền thuốc, thành tiền, trạng thái khung giờ) KHÔNG
--- lưu cột mà tính qua VIEW/FUNCTION (xem btl2_lich_hen_2.1_2.2.sql).
+-- tổng thanh toán, tổng tiền thuốc, thành tiền, trạng thái khung giờ) được tính
+-- qua VIEW/FUNCTION (xem btl2_lich_hen_2.1_2.2.sql). Khi cài Phần 3
+-- (btl2_222_stored_derived_triggers_optional.sql, bằng chứng mục 2.2.2), hai
+-- bản lưu cột DON_THUOC.TONG_TIEN_THUOC và HOA_DON.TONG_THANH_TOAN được thêm
+-- vào và duy trì bởi trigger; VIEW vẫn là nguồn đối chiếu độc lập với bản lưu.
 -- KHUNG_GIO_HEN.GIO là THỜI ĐIỂM BẮT ĐẦU của lượt khám (đặc tả không quy định
 -- thời lượng khung giờ); hai lịch hẹn của cùng bệnh nhân trùng nhau khi cùng
 -- ngày và cùng giờ bắt đầu.
@@ -53,6 +56,10 @@ GO
 USE QL_PHONG_KHAM;
 GO
 
+IF DB_NAME() <> N'QL_PHONG_KHAM'
+    THROW 50000, N'Co so du lieu hien tai khong phai QL_PHONG_KHAM; hay USE QL_PHONG_KHAM truoc khi chay script.', 1;
+GO
+
 -- ============================================================================
 -- 1. SCRIPT RESET: XÓA CÁC ĐỐI TƯỢNG THEO THỨ TỰ NGƯỢC (CON TRƯỚC, CHA SAU)
 --    Xóa view/function của btl2 trước, xóa bảng con trước để không vướng FK.
@@ -66,14 +73,20 @@ DROP VIEW IF EXISTS BAC_SI;
 DROP VIEW IF EXISTS QUAN_TRI_VIEN;
 DROP VIEW IF EXISTS NGUOI_QUAN_LY;
 DROP VIEW IF EXISTS NGUOI_KIEM_DUYET;
-DROP FUNCTION IF EXISTS dbo.fn_ThuTrongTuan;
 DROP PROCEDURE IF EXISTS sp_LichHen_Them;
 DROP PROCEDURE IF EXISTS sp_LichHen_Sua;
 DROP PROCEDURE IF EXISTS sp_LichHen_Xoa;
 DROP PROCEDURE IF EXISTS sp_LichHen_KiemTraKhungGio;
+DROP PROCEDURE IF EXISTS sp_LichHen_TimKiemNangCao;
+DROP PROCEDURE IF EXISTS sp_ThongKe_Dashboard;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBenhNhan;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBacSi;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoQuanTriVien;
+DROP FUNCTION IF EXISTS dbo.fn_TongTienThuocTheoLichSuYTe;
+DROP FUNCTION IF EXISTS dbo.fn_LichHenCuaBacSi;
+-- dbo.fn_ThuTrongTuan KHÔNG xóa ở đây: các trigger trên LICH_HEN/
+-- KHUNG_GIO_HEN/LICH_LAM_VIEC và sp_LichHen_KiemTraKhungGio còn phụ thuộc
+-- nó. Nó được xóa sau khi bảng (trigger xóa theo bảng) ở khối DROP TABLE.
 -- Vòng FK TAI_KHOAN <-> NGUOI_KIEM_DUYET phải cắt trước khi DROP bảng.
 IF OBJECT_ID(N'dbo.FK_TK_NGUOI_KIEM_DUYET', N'F') IS NOT NULL
     ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT FK_TK_NGUOI_KIEM_DUYET;
@@ -102,6 +115,9 @@ DROP TABLE IF EXISTS LICH_LAM_VIEC;
 DROP TABLE IF EXISTS CHUYEN_KHOA;
 DROP TABLE IF EXISTS THUOC;
 DROP TABLE IF EXISTS TAI_KHOAN;
+GO
+-- Sau khi bảng/triggers phụ thuộc và các thủ tục trên đã bị xóa:
+DROP FUNCTION IF EXISTS dbo.fn_ThuTrongTuan;
 GO
 
 -- ============================================================================
@@ -401,7 +417,8 @@ CREATE TABLE LICH_SU_Y_TE (
     CONSTRAINT FK_LSYT_LICH_HEN FOREIGN KEY (MA_LICH_HEN) REFERENCES LICH_HEN(MA_LICH_HEN)
 );
 
--- Bảng 18: HÓA_ĐƠN (FK #21 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng thanh toán là dẫn xuất -> view)
+-- Bảng 18: HÓA_ĐƠN (FK #21 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng thanh toán là dẫn xuất -> VIEW,
+-- thêm bản lưu cột TONG_THANH_TOAN do trigger duy trì khi cài Phần 3, mục 2.2.2)
 CREATE TABLE HOA_DON (
     MA_HOA_DON       INT IDENTITY(1,1) PRIMARY KEY,
     PHUONG_THUC_TT   NVARCHAR(50)   NOT NULL DEFAULT N'Tiền mặt'
@@ -415,7 +432,8 @@ CREATE TABLE HOA_DON (
     CONSTRAINT FK_HD_LSYT FOREIGN KEY (MA_LICH_SU_Y_TE) REFERENCES LICH_SU_Y_TE(MA_LICH_SU_Y_TE)
 );
 
--- Bảng 19: ĐƠN_THUỐC (FK #22 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng tiền thuốc là dẫn xuất -> view)
+-- Bảng 19: ĐƠN_THUỐC (FK #22 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng tiền thuốc là dẫn xuất -> VIEW,
+-- thêm bản lưu cột TONG_TIEN_THUOC do trigger duy trì khi cài Phần 3, mục 2.2.2)
 CREATE TABLE DON_THUOC (
     MA_DON_THUOC    INT IDENTITY(1,1) PRIMARY KEY,
     GHI_CHU         NVARCHAR(500) NULL,
@@ -441,6 +459,23 @@ CREATE TABLE CHI_TIET_DON_THUOC (
     CONSTRAINT FK_CTDT_DON_THUOC FOREIGN KEY (MA_DON_THUOC) REFERENCES DON_THUOC(MA_DON_THUOC),
     CONSTRAINT FK_CTDT_THUOC     FOREIGN KEY (MA_THUOC)     REFERENCES THUOC(MA_THUOC)
 );
+GO
+
+-- Index phụ trên các cột khóa ngoại chưa có index với cột này dẫn đầu
+-- (SQL Server không tự tạo index cho FK; PK/UNIQUE hiện có dẫn đầu bằng cột
+-- khác nên không phục vụ các truy vấn/join theo các cột dưới đây).
+CREATE INDEX IX_LICH_HEN_MA_BENH_NHAN
+    ON dbo.LICH_HEN (MA_BENH_NHAN);
+CREATE INDEX IX_NHAT_KY_DANG_NHAP_MA_TAI_KHOAN
+    ON dbo.NHAT_KY_DANG_NHAP (MA_TAI_KHOAN);
+CREATE INDEX IX_CHI_TIET_DON_THUOC_MA_THUOC
+    ON dbo.CHI_TIET_DON_THUOC (MA_THUOC);
+CREATE INDEX IX_TAI_KHOAN_MA_CHUYEN_KHOA
+    ON dbo.TAI_KHOAN (MA_CHUYEN_KHOA);
+CREATE INDEX IX_TAI_KHOAN_MA_BS_GIAM_SAT
+    ON dbo.TAI_KHOAN (MA_BS_GIAM_SAT);
+CREATE INDEX IX_TAI_KHOAN_MA_NGUOI_KIEM_DUYET
+    ON dbo.TAI_KHOAN (MA_NGUOI_KIEM_DUYET);
 GO
 
 -- ============================================================================
@@ -713,12 +748,15 @@ GO
 --   4. Ràng buộc toàn phần/disjoint (đặc tả 1.3): lớp con bao phủ TÀI_KHOẢN (disjoint
 --      + total), QUẢN_TRỊ_VIÊN bao phủ NGƯỜI_QUẢN_LÝ/NGƯỜI_KIỂM_DUYỆT (overlapping
 --      + total), loại tài khoản khớp lớp con; chỉ trạng thái 'Hoàn thành' mới sinh
---      ĐÁNH_GIÁ/LỊCH_SỬ_Y_TẾ/HÓA_ĐƠN (INSERT và UPDATE); tồn kho thuốc (gồm chặn
+--      ĐÁNH_GIÁ/LỊCH_SỬ_Y_TẾ/HÓA_ĐƠN/ĐƠN_THUỐC (INSERT và UPDATE, liên kết
+--      con->cha bất biến sau khi tạo); tồn kho thuốc (gồm chặn
 --      giảm tồn dưới mức đã kê); ca làm việc không chồng lấn và không bị sửa
 --      thành hỏng các khung giờ đã sinh; khung giờ mới phải thuộc ca làm việc;
 --      giám sát phải là bác sĩ, người kiểm duyệt phải giữ vai trò kiểm duyệt,
 --      và giám sát không tự tham chiếu/không chu trình (đệ quy có điểm dừng);
---      giá snapshot PHI_KHAM_KHI_LAP/DON_GIA_KHI_KE khớp giá hiện tại khi lập/kê.
+--      giá snapshot PHI_KHAM_KHI_LAP/DON_GIA_KHI_KE khớp giá hiện tại khi lập/kê
+--      (chỉ kiểm tra lại khi UPDATE đổi chính snapshot/liên kết giá, không
+--      chặn sửa không liên quan giá như thanh toán/số lượng).
 -- Lưu ý (theo đặc tả, KHÔNG có quy ước thời lượng khung giờ): KHUNG_GIO_HEN.GIO là
 -- thời điểm bắt đầu; hai lịch hẹn cùng bệnh nhân trùng nhau khi cùng ngày + cùng giờ.
 
@@ -766,7 +804,7 @@ BEGIN
     SET NOCOUNT ON;
     DECLARE @NgayKham DATE, @GioBD TIME, @ThuKham TINYINT, @ThuLich TINYINT,
             @GioLichBD TIME, @GioLichKT TIME, @ThoiDiemKham DATETIME,
-            @SoLich INT, @MaLichTrung INT, @Msg NVARCHAR(400);
+            @SoLich INT, @MaLichTrung INT, @Msg NVARCHAR(400), @LockDummy INT;
     SET @MaBacSi = NULL;
 
     -- Khung giờ + lịch làm việc chứa nó (khóa dòng khung giờ).
@@ -816,6 +854,13 @@ BEGIN
         THROW 50064, @Msg, 1;
     END
 
+    -- Khóa dòng bệnh nhân (UPDLOCK + HOLDLOCK) để tuần tự hóa các phiên đặt
+    -- lịch cùng một bệnh nhân: phiên sau chờ phiên trước kết thúc transaction
+    -- rồi mới đếm, nên kiểm tra 12a/12b dưới đây không bị race. Khóa được giữ
+    -- tới cuối transaction của phiên gọi (Them/Sua đã mở transaction).
+    SELECT @LockDummy = 1 FROM dbo.TAI_KHOAN WITH (UPDLOCK, HOLDLOCK)
+    WHERE MA_TAI_KHOAN = @MaBenhNhan;
+
     -- Ràng buộc 12a: tối đa 3 lịch hẹn còn hiệu lực / bệnh nhân / ngày
     SELECT @SoLich = COUNT(*)
     FROM LICH_HEN h
@@ -863,8 +908,10 @@ BEGIN
         -- Kiểm tra tham số
         IF @MaBenhNhan IS NULL    THROW 50001, N'Mã bệnh nhân không được để trống.', 1;
         IF @MaKhungGioHen IS NULL THROW 50002, N'Phải chọn một khung giờ hẹn.', 1;
-        IF @TrieuChung IS NOT NULL AND LEN(LTRIM(RTRIM(@TrieuChung))) < 5
-            THROW 50003, N'Triệu chứng phải mô tả ít nhất 5 ký tự, hoặc để trống.', 1;
+        -- Đặc tả không quy định độ dài tối thiểu của triệu chứng: chấp nhận
+        -- mọi giá trị không rỗng (kể cả ngắn), vẫn lưu bản đã cắt khoảng trắng.
+        IF @TrieuChung IS NOT NULL AND NULLIF(LTRIM(RTRIM(@TrieuChung)), N'') IS NULL
+            THROW 50003, N'Triệu chứng không được để trống toàn khoảng trắng (hoặc để trống/NULL).', 1;
 
         IF NOT EXISTS (SELECT 1 FROM BENH_NHAN WHERE MA_BENH_NHAN = @MaBenhNhan)
         BEGIN
@@ -914,8 +961,10 @@ BEGIN
         END
         IF @TrangThaiMoi = N'Đã hủy'
             THROW 50023, N'Không hủy lịch hẹn bằng thủ tục sửa. Hãy dùng sp_LichHen_Xoa để hủy.', 1;
-        IF @TrieuChung IS NOT NULL AND LEN(LTRIM(RTRIM(@TrieuChung))) < 5
-            THROW 50024, N'Triệu chứng phải mô tả ít nhất 5 ký tự.', 1;
+        -- Đặc tả không quy định độ dài tối thiểu của triệu chứng: chấp nhận
+        -- mọi giá trị không rỗng (kể cả ngắn), vẫn lưu bản đã cắt khoảng trắng.
+        IF @TrieuChung IS NOT NULL AND NULLIF(LTRIM(RTRIM(@TrieuChung)), N'') IS NULL
+            THROW 50024, N'Triệu chứng không được để trống toàn khoảng trắng.', 1;
 
         BEGIN TRANSACTION;
             SELECT @TTHienTai = TRANG_THAI, @MaBenhNhan = MA_BENH_NHAN, @MaKhungCu = MA_KHUNG_GIO_HEN
@@ -1020,8 +1069,10 @@ GO
 --   (a) Số 12  : một bệnh nhân tối đa 3 lịch hẹn còn hiệu lực/ngày và không đặt 2 lịch trùng giờ.
 --   (b) Số 1   : thời điểm khám (NGAY + GIO của KHUNG_GIO_HEN) >= NGAY_DAT.
 --   (c) Nhất quán: khung giờ phải đúng thứ/giờ trong LICH_LAM_VIEC chứa nó.
---   (d) Trạng thái: Chờ xác nhận -> Đã xác nhận -> Hoàn thành; được hủy từ 2 trạng thái đầu;
---                  Hoàn thành/Đã hủy là trạng thái cuối, không đổi bệnh nhân/khung giờ nữa.
+--   (d) Trạng thái: INSERT chỉ được sinh ở 'Chờ xác nhận' rồi đi tiếp
+--                  Chờ xác nhận -> Đã xác nhận -> Hoàn thành; được hủy từ 2 trạng thái đầu;
+--                  Hoàn thành/Đã hủy là trạng thái cuối, không đổi bệnh nhân/khung giờ/
+--                  triệu chứng/ngày đặt nữa.
 -- Vì sao không dùng CHECK: các điều kiện cần dữ liệu của bảng KHÁC (KHUNG_GIO_HEN,
 -- LICH_LAM_VIEC) hoặc ĐẾM nhiều dòng của chính bảng.
 CREATE OR ALTER TRIGGER trg_LICH_HEN_KiemTraRangBuoc
@@ -1030,7 +1081,17 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Msg NVARCHAR(400);
+    DECLARE @Msg NVARCHAR(400), @LockDummy INT;
+
+    -- (d0) INSERT chỉ được sinh ở trạng thái khởi đầu 'Chờ xác nhận': không
+    --      được sinh thẳng ở Đã xác nhận/Hoàn thành/Đã hủy (dòng không có
+    --      trong deleted là dòng INSERT).
+    SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn mới mã ', i.MA_LICH_HEN,
+                                 N' chỉ được tạo ở trạng thái khởi đầu "Chờ xác nhận", không phải "', i.TRANG_THAI, N'".')
+    FROM inserted i
+    LEFT JOIN deleted d ON d.MA_LICH_HEN = i.MA_LICH_HEN
+    WHERE d.MA_LICH_HEN IS NULL AND i.TRANG_THAI <> N'Chờ xác nhận';
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51012, @Msg, 1; END
 
     -- (c) Khung giờ phải thuộc lịch làm việc: đúng thứ trong tuần và trong giờ làm việc
     SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn ', i.MA_LICH_HEN,
@@ -1064,13 +1125,20 @@ BEGIN
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51003, @Msg, 1; END
 
     SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn ', i.MA_LICH_HEN, N' đã ở trạng thái "', d.TRANG_THAI,
-                                 N'", không được đổi bệnh nhân hoặc khung giờ.')
+                                 N'", không được đổi bệnh nhân, khung giờ, triệu chứng hoặc ngày đặt.')
     FROM inserted i JOIN deleted d ON d.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE d.TRANG_THAI IN (N'Hoàn thành', N'Đã hủy')
-      AND (i.MA_BENH_NHAN <> d.MA_BENH_NHAN OR i.MA_KHUNG_GIO_HEN <> d.MA_KHUNG_GIO_HEN);
+      AND (i.MA_BENH_NHAN <> d.MA_BENH_NHAN
+           OR i.MA_KHUNG_GIO_HEN <> d.MA_KHUNG_GIO_HEN
+           OR (i.TRIEU_CHUNG IS NULL AND d.TRIEU_CHUNG IS NOT NULL)
+           OR (i.TRIEU_CHUNG IS NOT NULL AND d.TRIEU_CHUNG IS NULL)
+           OR i.TRIEU_CHUNG <> d.TRIEU_CHUNG
+           OR i.NGAY_DAT <> d.NGAY_DAT);
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51004, @Msg, 1; END
 
-    -- Tập các dòng "mới đặt / đổi khung giờ / đổi bệnh nhân" còn hiệu lực => kiểm tra (a)(b)
+    -- Tập các dòng "mới đặt / đổi khung giờ / đổi bệnh nhân / chỉ đổi ngày đặt"
+    -- còn hiệu lực => kiểm tra (a)(b). Chỉ đổi NGAY_DAT cũng phải vào tập này,
+    -- nếu không có thể lách kiểm tra (b) thời điểm khám >= ngày đặt.
     DECLARE @Moi TABLE (MA_LICH_HEN INT, MA_BENH_NHAN INT, Ngay DATE, Gio TIME, NgayDat DATETIME);
     INSERT INTO @Moi
     SELECT i.MA_LICH_HEN, i.MA_BENH_NHAN, k.NGAY, k.GIO, i.NGAY_DAT
@@ -1081,6 +1149,7 @@ BEGIN
       AND ( d.MA_LICH_HEN IS NULL                              -- INSERT
          OR d.MA_KHUNG_GIO_HEN <> i.MA_KHUNG_GIO_HEN           -- dời lịch
          OR d.MA_BENH_NHAN     <> i.MA_BENH_NHAN               -- đổi bệnh nhân
+         OR d.NGAY_DAT         <> i.NGAY_DAT                   -- chỉ đổi ngày đặt
          OR d.TRANG_THAI = N'Đã hủy' );                        -- kích hoạt lại
 
     -- (b) Thời điểm khám >= ngày đặt
@@ -1090,6 +1159,14 @@ BEGIN
     FROM @Moi
     WHERE CAST(Ngay AS DATETIME) + CAST(Gio AS DATETIME) < NgayDat;
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51005, @Msg, 1; END
+
+    -- Khóa dòng bệnh nhân của các lịch trong @Moi (UPDLOCK + HOLDLOCK) trước
+    -- kiểm tra (a): hai phiên đặt lịch cùng bệnh nhân được tuần tự hóa theo
+    -- dòng TAI_KHOAN, phiên sau chờ phiên trước kết thúc rồi mới đếm (a1/a2)
+    -- nên không bị race qua giới hạn 3/ngày hay trùng giờ. (Cùng một khung
+    -- giờ đã race-proof bằng filtered unique index UX_LH_KHUNG_GIO_HIEN_HUU.)
+    SELECT @LockDummy = 1 FROM dbo.TAI_KHOAN tk WITH (UPDLOCK, HOLDLOCK)
+    JOIN (SELECT DISTINCT MA_BENH_NHAN FROM @Moi) m ON m.MA_BENH_NHAN = tk.MA_TAI_KHOAN;
 
     -- (a1) Tối đa 3 lịch hẹn còn hiệu lực / bệnh nhân / ngày
     SELECT TOP (1) @Msg = CONCAT(N'Bệnh nhân mã ', m.MA_BENH_NHAN, N' đã có ', c.SoLich, N' lịch hẹn trong ngày ',
@@ -1166,7 +1243,9 @@ BEGIN
 END
 GO
 
---| 4. THUỘC TÍNH DẪN XUẤT TIỀN/STARS (không lưu cột, tính qua VIEW) |
+--| 4. THUỘC TÍNH DẪN XUẤT TIỀN/STARS (tính qua VIEW) |
+-- Khi cài Phần 3 (mục 2.2.2), DON_THUOC.TONG_TIEN_THUOC/HOA_DON.TONG_THANH_TOAN
+-- là bản lưu cột do trigger duy trì; các VIEW dưới đây vẫn là đối chiếu độc lập.
 
 -- Tổng thanh toán của hóa đơn = phí khám khi lập + tổng tiền thuốc của đơn thuốc
 -- thuộc cùng lịch sử y tế (thành tiền từng dòng = số lượng x đơn giá khi kê).
@@ -1199,6 +1278,7 @@ GO
 
 -- Số sao trung bình của bác sĩ (thuộc tính dẫn xuất trên BÁC_SĨ):
 -- trung bình SO_SAO qua chuỗi LỊCH_HẸN -> KHUNG_GIO_HEN -> LICH_LAM_VIEC -> BÁC_SĨ.
+-- Bác sĩ chưa có đánh giá nào trả NULL (không phải 0), khớp AVG ở dashboard.
 CREATE OR ALTER VIEW v_BacSi
 AS
 SELECT bs.MA_TAI_KHOAN AS MA_BAC_SI,
@@ -1206,12 +1286,12 @@ SELECT bs.MA_TAI_KHOAN AS MA_BAC_SI,
        bs.PHI_KHAM,
        bs.MA_CHUYEN_KHOA,
        bs.MA_BS_GIAM_SAT,
-       ISNULL((SELECT AVG(CAST(dg.SO_SAO AS DECIMAL(5, 2)))
-               FROM DANH_GIA dg
-               JOIN LICH_HEN lh ON lh.MA_LICH_HEN = dg.MA_LICH_HEN
-               JOIN KHUNG_GIO_HEN kgh ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
-               JOIN LICH_LAM_VIEC llv ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
-               WHERE llv.MA_BAC_SI = bs.MA_TAI_KHOAN), 0) AS SO_SAO_TRUNG_BINH
+       (SELECT AVG(CAST(dg.SO_SAO AS DECIMAL(5, 2)))
+        FROM DANH_GIA dg
+        JOIN LICH_HEN lh ON lh.MA_LICH_HEN = dg.MA_LICH_HEN
+        JOIN KHUNG_GIO_HEN kgh ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
+        JOIN LICH_LAM_VIEC llv ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
+        WHERE llv.MA_BAC_SI = bs.MA_TAI_KHOAN) AS SO_SAO_TRUNG_BINH
 FROM dbo.TAI_KHOAN bs WHERE bs.LOAI_TAI_KHOAN = N'Bác sĩ';
 GO
 
@@ -1322,8 +1402,11 @@ GO
 
 
 --| 6. CHỈ LỊCH HOÀN THÀNH MỚI SINH DỮ LIỆU KHÁM (đặc tả mục 1.3) |
--- ĐÁNH_GIÁ, LỊCH_SỬ_Y_TẾ và HÓA_ĐƠN (qua LỊCH_SỬ_Y_TẾ) chỉ được tạo khi
--- LỊCH_HẸN tương ứng đã ở trạng thái 'Hoàn thành'.
+-- ĐÁNH_GIÁ, LỊCH_SỬ_Y_TẾ, HÓA_ĐƠN và ĐƠN_THUỐC (hai bảng sau qua LỊCH_SỬ_Y_TẾ)
+-- chỉ được tạo khi LỊCH_HẸN tương ứng đã ở trạng thái 'Hoàn thành'.
+-- Liên kết con->cha bất biến sau khi tạo trong các trigger mục này:
+-- LICH_SU_Y_TE.MA_LICH_HEN (52015), DANH_GIA.MA_LICH_HEN (52016),
+-- HOA_DON.MA_LICH_SU_Y_TE (52017), DON_THUOC.MA_LICH_SU_Y_TE (52018).
 -- Kiểm tra trên cả INSERT lẫn UPDATE của các bảng con: bản INSERT-only cũ bị
 -- bypass bằng cách INSERT hợp lệ rồi UPDATE MA_LICH_HEN/MA_LICH_SU_Y_TE sang
 -- một lịch hẹn chưa hoàn thành. Trạng thái 'Hoàn thành' là trạng thái cuối
@@ -1337,6 +1420,11 @@ AS
 BEGIN
     SET NOCOUNT ON;
     DECLARE @Msg NVARCHAR(400);
+    SELECT TOP (1) @Msg = CONCAT(N'Không được đổi liên kết của đánh giá mã ', i.MA_DANH_GIA,
+                                 N' từ lịch hẹn mã ', d.MA_LICH_HEN, N' sang lịch hẹn mã ', i.MA_LICH_HEN, N' sau khi đã tạo.')
+    FROM inserted i JOIN deleted d ON d.MA_DANH_GIA = i.MA_DANH_GIA
+    WHERE i.MA_LICH_HEN <> d.MA_LICH_HEN;
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52016, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được tạo đánh giá (lịch hẹn mã ', i.MA_LICH_HEN, N').')
     FROM inserted i JOIN LICH_HEN lh ON lh.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
@@ -1351,6 +1439,11 @@ AS
 BEGIN
     SET NOCOUNT ON;
     DECLARE @Msg NVARCHAR(400);
+    SELECT TOP (1) @Msg = CONCAT(N'Không được đổi liên kết của lịch sử y tế mã ', i.MA_LICH_SU_Y_TE,
+                                 N' từ lịch hẹn mã ', d.MA_LICH_HEN, N' sang lịch hẹn mã ', i.MA_LICH_HEN, N' sau khi đã tạo.')
+    FROM inserted i JOIN deleted d ON d.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
+    WHERE i.MA_LICH_HEN <> d.MA_LICH_HEN;
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52015, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được tạo lịch sử y tế (lịch hẹn mã ', i.MA_LICH_HEN, N').')
     FROM inserted i JOIN LICH_HEN lh ON lh.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
@@ -1365,6 +1458,11 @@ AS
 BEGIN
     SET NOCOUNT ON;
     DECLARE @Msg NVARCHAR(400);
+    SELECT TOP (1) @Msg = CONCAT(N'Không được đổi liên kết của hóa đơn mã ', i.MA_HOA_DON,
+                                 N' từ lịch sử y tế mã ', d.MA_LICH_SU_Y_TE, N' sang lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N' sau khi đã tạo.')
+    FROM inserted i JOIN deleted d ON d.MA_HOA_DON = i.MA_HOA_DON
+    WHERE i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE;
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52017, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được phát sinh hóa đơn (lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N').')
     FROM inserted i
     JOIN LICH_SU_Y_TE ls ON ls.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
@@ -1374,13 +1472,38 @@ BEGIN
 END
 GO
 
+CREATE OR ALTER TRIGGER trg_DON_THUOC_HoanThanh
+ON DON_THUOC
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Msg NVARCHAR(400);
+    SELECT TOP (1) @Msg = CONCAT(N'Không được đổi liên kết của đơn thuốc mã ', i.MA_DON_THUOC,
+                                 N' từ lịch sử y tế mã ', d.MA_LICH_SU_Y_TE, N' sang lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N' sau khi đã tạo.')
+    FROM inserted i JOIN deleted d ON d.MA_DON_THUOC = i.MA_DON_THUOC
+    WHERE i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE;
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52018, @Msg, 1; END
+    SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được phát sinh đơn thuốc (lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N').')
+    FROM inserted i
+    JOIN LICH_SU_Y_TE ls ON ls.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
+    JOIN LICH_HEN lh ON lh.MA_LICH_HEN = ls.MA_LICH_HEN
+    WHERE lh.TRANG_THAI <> N'Hoàn thành';
+    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52019, @Msg, 1; END
+END
+GO
+
 --| 6.1 ĐỒNG BỘ GIÁ TẠI THỜI ĐIỂM LẬP (đặc tả mục 1.3) |
 -- PHI_KHAM_KHI_LAP phải bằng đúng PHI_KHAM hiện tại của bác sĩ phụ trách lượt
 -- khám (chuỗi HOA_DON -> LICH_SU_Y_TE -> LICH_HEN -> KHUNG_GIO_HEN ->
 -- LICH_LAM_VIEC -> TAI_KHOAN bác sĩ) tại thời điểm lập hóa đơn;
 -- DON_GIA_KHI_KE phải bằng đúng DON_GIA hiện tại của THUOC tại thời điểm kê.
--- Chỉ kiểm tra trên INSERT/UPDATE của HOA_DON/CHI_TIET_DON_THUOC: đổi giá về
--- sau (PHI_KHAM/DON_GIA) không làm mất hiệu lực các chứng từ đã lập — đó là
+-- Chỉ kiểm tra khi lập/kê (INSERT) và khi UPDATE thực sự đổi cột snapshot
+-- hoặc cột liên kết xác định giá hiện tại: các cột này được so với deleted
+-- để lọc đúng dòng cần kiểm tra (trigger DML của SQL Server không có cú
+-- pháp UPDATE OF danh sách cột). Đổi giá về sau (PHI_KHAM/DON_GIA) không
+-- làm mất hiệu lực các chứng từ đã lập, và không chặn các cập nhật không
+-- liên quan tới giá như đánh dấu đã thanh toán hay sửa số lượng — đó là
 -- bản chất của giá trị "snapshot" khi lập/kê.
 CREATE OR ALTER TRIGGER trg_HOA_DON_PhiKhamSnapshot
 ON HOA_DON
@@ -1393,12 +1516,16 @@ BEGIN
                                  N') phải bằng đúng phí khám hiện tại của bác sĩ phụ trách lượt khám (',
                                  CONVERT(VARCHAR(30), bs.PHI_KHAM), N').')
     FROM inserted i
+    LEFT JOIN deleted d ON d.MA_HOA_DON = i.MA_HOA_DON
     JOIN LICH_SU_Y_TE ls ON ls.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
     JOIN LICH_HEN lh ON lh.MA_LICH_HEN = ls.MA_LICH_HEN
     JOIN KHUNG_GIO_HEN k ON k.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
     JOIN LICH_LAM_VIEC llv ON llv.MA_LICH_LAM_VIEC = k.MA_LICH_LAM_VIEC
     JOIN dbo.TAI_KHOAN bs ON bs.MA_TAI_KHOAN = llv.MA_BAC_SI
-    WHERE bs.PHI_KHAM IS NULL OR i.PHI_KHAM_KHI_LAP <> bs.PHI_KHAM;
+    WHERE (d.MA_HOA_DON IS NULL
+           OR i.PHI_KHAM_KHI_LAP <> d.PHI_KHAM_KHI_LAP
+           OR i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE)
+      AND (bs.PHI_KHAM IS NULL OR i.PHI_KHAM_KHI_LAP <> bs.PHI_KHAM);
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52050, @Msg, 1; END
 END
 GO
@@ -1414,8 +1541,13 @@ BEGIN
                                  N') phải bằng đúng đơn giá hiện tại của thuốc mã ', i.MA_THUOC,
                                  N' (', CONVERT(VARCHAR(30), t.DON_GIA), N').')
     FROM inserted i
+    LEFT JOIN deleted d ON d.MA_DON_THUOC = i.MA_DON_THUOC AND d.SO_THU_TU = i.SO_THU_TU
     JOIN THUOC t ON t.MA_THUOC = i.MA_THUOC
-    WHERE i.DON_GIA_KHI_KE <> t.DON_GIA;
+    WHERE (d.MA_DON_THUOC IS NULL
+           OR i.DON_GIA_KHI_KE <> d.DON_GIA_KHI_KE
+           OR i.MA_THUOC <> d.MA_THUOC
+           OR i.MA_DON_THUOC <> d.MA_DON_THUOC)
+      AND i.DON_GIA_KHI_KE <> t.DON_GIA;
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52051, @Msg, 1; END
 END
 GO
@@ -1429,7 +1561,13 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Msg NVARCHAR(400);
+    DECLARE @Msg NVARCHAR(400), @LockDummy INT;
+
+    -- Khóa dòng THUOC (UPDLOCK + HOLDLOCK) trước khi đọc tồn: các phiên kê
+    -- cùng một thuốc được tuần tự hóa theo dòng THUOC, phiên sau chờ phiên
+    -- trước kết thúc rồi mới tổng kiểm tra tồn, tránh race vượt tồn.
+    SELECT @LockDummy = 1 FROM dbo.THUOC t WITH (UPDLOCK, HOLDLOCK)
+    JOIN (SELECT DISTINCT MA_THUOC FROM inserted) m ON m.MA_THUOC = t.MA_THUOC;
 
     SELECT TOP (1) @Msg = CONCAT(N'Thuốc mã ', m.MA_THUOC,
                                  N': tổng số lượng trong đơn (', s.TongSoLuong,
@@ -1483,7 +1621,14 @@ AFTER INSERT, UPDATE
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Msg NVARCHAR(400);
+    DECLARE @Msg NVARCHAR(400), @LockDummy INT;
+
+    -- Khóa dòng bác sĩ (UPDLOCK + HOLDLOCK) trước khi kiểm tra chồng lấn:
+    -- các phiên nhập ca cho cùng một bác sĩ được tuần tự hóa theo dòng
+    -- TAI_KHOAN của bác sĩ, phiên sau chờ phiên trước kết thúc rồi mới
+    -- kiểm tra giao thời gian, tránh race tạo hai ca chồng lấn.
+    SELECT @LockDummy = 1 FROM dbo.TAI_KHOAN bs WITH (UPDLOCK, HOLDLOCK)
+    JOIN (SELECT DISTINCT MA_BAC_SI FROM inserted) m ON m.MA_BAC_SI = bs.MA_TAI_KHOAN;
 
     SELECT TOP (1) @Msg = CONCAT(N'Ca làm việc của bác sĩ mã ', i.MA_BAC_SI,
                                  N' thứ ', i.THU_TRONG_TUAN,
@@ -1702,6 +1847,10 @@ GO
 --   Trigger viet set-based (xu ly nhieu dong trong 1 cau lenh), co guard
 --   "chi UPDATE khi gia tri khac" de khong lap vo han khi trigger tu cap nhat
 --   bang cua chinh no (ke ca neu bat recursive triggers o muc server).
+--   Luu y: lien ket DON_THUOC.MA_LICH_SU_Y_TE / HOA_DON.MA_LICH_SU_Y_TE bat
+--   bien sau khi tao (trigger core 52017/52018), nen doi lien ket bi chan o
+--   muc core; cac trigger duoi day van tinh lai ca hai phia lien quan de
+--   phong thu neu duoc goi trong cac duong khac.
 -- ============================================================================
 
 SET QUOTED_IDENTIFIER ON;
@@ -2068,6 +2217,19 @@ GO
 --   hien (so = 0) khi khong co loc ngay; khi co @TuNgay/@DenNgay, chuyen khoa
 --   khong co lich trong khoang se bi loc boi dieu kien ngay (dung y nghia
 --   thong ke theo ky).
+-- NGU NGHIA CAC CHI SO (quan trong khi doc bao cao):
+--   * TiLeHoanThanhPhanTram: mau so la TONG SO lich hen trong nhom, BAO GOM
+--     ca lich 'Da huy' (COUNT(lh.MA_LICH_HEN)); tu so chi dem 'Hoan thanh'.
+--     Vi vay ti le nay giam khi co lich huy, khong phai ti le tren lich con
+--     hieu luc.
+--   * HAVING doanh thu (@DoanhThuToiThieu) dung TONG THANH TOAN DA LAP
+--     (billed): SUM(v_HoaDon.TONG_THANH_TOAN) tren moi hoa don trong nhom,
+--     ke ca chua thanh toan/hoan tien; khong phai TongThanhToanDaThu (chi
+--     hoa don 'Da thanh toan').
+--   * SoBacSi khi co loc ngay (@TuNgay/@DenNgay): la so bac si HOAT DONG
+--     trong ky (co khung gio/ca trong khoang loc sau khi ap dieu kien ngay),
+--     khong phai tong so bac si cua chuyen khoa; khi khong loc ngay no la
+--     tong so bac si cua chuyen khoa.
 -- ============================================================================
 
 SET QUOTED_IDENTIFIER ON;
