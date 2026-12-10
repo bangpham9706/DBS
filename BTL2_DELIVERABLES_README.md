@@ -54,14 +54,16 @@ The chain demonstrates the required ordering: line totals → `B`
 
 ## Schema-name assumptions (re-check at merge!)
 
-All new SQL is written against the **current main-branch names**: Option 8D
-single relation `TAI_KHOAN` (one table for the whole account hierarchy, boolean
-type attributes `LA_BENH_NHAN`/`LA_BAC_SI`/`LA_QUAN_TRI_VIEN`/
-`LA_NGUOI_QUAN_LY`/`LA_NGUOI_KIEM_DUYET`, `MA_CHUYEN_KHOA` on `TAI_KHOAN`),
+All new SQL is written against the **current main-branch names**: single
+relation `TAI_KHOAN` for the whole account hierarchy using Step 8 per
+specialization — Option 8C at level 1 (single type attribute
+`LOAI_TAI_KHOAN`), Option 8D at level 2 (boolean role flags
+`LA_NGUOI_QUAN_LY`/`LA_NGUOI_KIEM_DUYET`, `NOT NULL DEFAULT 0`;
+`MA_CHUYEN_KHOA` on `TAI_KHOAN`),
 `LICH_HEN → KHUNG_GIO_HEN → LICH_LAM_VIEC → TAI_KHOAN(bác sĩ)` chain,
 `DANH_GIA.SO_SAO` 1:1, `v_HoaDon`/`v_DonThuoc` views, and the 1:1 uniques
 `UQ_DT_LICH_SU`/`UQ_HD_LICH_SU`. Each file header lists the exact columns it
-assumes. **If the schema-fix branch renames any table/column, changes the Option 8D
+assumes. **If the schema-fix branch renames any table/column, changes the 8C+8D
 model, drops those uniques, adds its own derived columns with the same names,
 or renames the views, the affected JOINs/triggers must be adjusted before
 merging** — the headers say precisely where.
@@ -69,8 +71,8 @@ merging** — the headers say precisely where.
 ## Known upstream issue found while testing — since fixed on main
 
 On current main, `sp_LichHen_Them` INSERTs into `LICH_HEN` supplying the typed
-companion column (`LOAI_BENH_NHAN` before the Option 8D conversion, now
-`LA_BENH_NHAN = 1`, `NOT NULL` with no default), so the old error-515 failure is
+companion column `LOAI_BENH_NHAN = N'Bệnh nhân'` (`NOT NULL` with no
+default), so the old error-515 failure is
 gone and the demo's §5 (`Them`/`Sua`/`Xoa`) runs end-to-end. Re-verify §5 on
 every schema change: it is the first thing that breaks if the companion column
 is renamed or dropped.

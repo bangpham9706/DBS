@@ -28,7 +28,7 @@
 --     KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN, NGAY, GIO, MA_LICH_LAM_VIEC)
 --     LICH_LAM_VIEC(MA_LICH_LAM_VIEC, MA_BAC_SI)
 --     TAI_KHOAN la bang vat ly duy nhat cho ca benh nhan lan bac si
---       (Option 8D, LA_BENH_NHAN/LA_BAC_SI = 1),
+--       (8C cap 1, LOAI_TAI_KHOAN = N'Benh nhan'/'Bac si'),
 --       bac si co MA_CHUYEN_KHOA ngay tren TAI_KHOAN; VIEW BENH_NHAN/BAC_SI
 --       chi la view loc theo loai (khong dung trong thu tuc nay).
 --     CHUYEN_KHOA(MA_CHUYEN_KHOA, TEN_CHUYEN_KHOA)
@@ -126,14 +126,14 @@ BEGIN
     FROM dbo.LICH_HEN lh
     JOIN dbo.TAI_KHOAN bn
         ON bn.MA_TAI_KHOAN = lh.MA_BENH_NHAN
-       AND bn.LA_BENH_NHAN = 1
+       AND bn.LOAI_TAI_KHOAN = N'Bệnh nhân'
     JOIN dbo.KHUNG_GIO_HEN kgh
         ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
     JOIN dbo.LICH_LAM_VIEC llv
         ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
     JOIN dbo.TAI_KHOAN bs
         ON bs.MA_TAI_KHOAN = llv.MA_BAC_SI
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     JOIN dbo.CHUYEN_KHOA ck
         ON ck.MA_CHUYEN_KHOA = bs.MA_CHUYEN_KHOA
     LEFT JOIN dbo.DANH_GIA dg

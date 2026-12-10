@@ -24,7 +24,7 @@
 -- *** GIA DINH TEN SCHEMA (QUAN TRONG KHI MERGE Voi nhanh sua schema):
 --   Khoa vao dung ten hien tai tren nhanh main:
 --     CHUYEN_KHOA(MA_CHUYEN_KHOA, TEN_CHUYEN_KHOA)
---     TAI_KHOAN(MA_TAI_KHOAN, LA_BAC_SI, MA_CHUYEN_KHOA) -- bac si (Option 8D)
+--     TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN, MA_CHUYEN_KHOA) -- bac si (8C)
 --     LICH_LAM_VIEC(MA_LICH_LAM_VIEC, MA_BAC_SI)
 --     KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN, NGAY, GIO, MA_LICH_LAM_VIEC)
 --     LICH_HEN(MA_LICH_HEN, MA_BENH_NHAN, MA_KHUNG_GIO_HEN, TRANG_THAI)
@@ -37,7 +37,7 @@
 --   Chuoi JOIN la 1:1 tu LICH_HEN xuong LICH_SU_Y_TE/HOA_DON/DON_THUOC/DANH_GIA
 --   (unique constraints) nen COUNT/SUM khong bi phinh do fan-out cua
 --   CHI_TIET_DON_THUOC - chi tiet thuoc chi vao qua VIEW da SUM san.
---   Neu nhanh schema doi ten bang/cot/view hoac bo mo hinh Option 8D thi phai sua lai JOIN.
+--   Neu nhanh schema doi ten bang/cot/view hoac bo mo hinh STI (8C+8D) thi phai sua lai JOIN.
 --
 -- GHI CHU: RS1 LEFT JOIN tu CHUYEN_KHOA nen chuyen khoa chua co lich hen van
 --   hien (so = 0) khi khong co loc ngay; khi co @TuNgay/@DenNgay, chuyen khoa
@@ -96,7 +96,7 @@ BEGIN
     FROM dbo.CHUYEN_KHOA ck
     LEFT JOIN dbo.TAI_KHOAN bs
         ON bs.MA_CHUYEN_KHOA = ck.MA_CHUYEN_KHOA
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     LEFT JOIN dbo.LICH_LAM_VIEC llv
         ON llv.MA_BAC_SI = bs.MA_TAI_KHOAN
     LEFT JOIN dbo.KHUNG_GIO_HEN kgh
@@ -138,7 +138,7 @@ BEGIN
         ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
     JOIN dbo.TAI_KHOAN bs
         ON bs.MA_TAI_KHOAN = llv.MA_BAC_SI
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     LEFT JOIN dbo.LICH_SU_Y_TE lsyt
         ON lsyt.MA_LICH_HEN = lh.MA_LICH_HEN
     LEFT JOIN dbo.v_HoaDon vh

@@ -21,13 +21,13 @@
 -- ============================================================================
 -- HỆ THỐNG ĐẶT LỊCH KHÁM BỆNH & QUẢN LÝ HỒ SƠ Y TẾ (SQL SERVER)
 -- Bản faithful theo lược đồ quan hệ (LuocDo_CSDL_QuanHe-v3.xml): 15 bảng vật lý + 5 VIEW lớp con/role,
--- khóa chính/khóa ngoại đúng như hình. Phân cấp TAI_KHOAN áp dụng MỘT Option 8D
---   (Single relation with multiple type attributes, lecture 3A Step 8) cho CẢ HAI
---   chuyên biệt hóa: năm thuộc tính loại Boolean LA_BENH_NHAN / LA_BAC_SI /
---   LA_QUAN_TRI_VIEN (rời nhau + toàn phần: đúng một cờ = 1) và LA_NGUOI_QUAN_LY /
---   LA_NGUOI_KIEM_DUYET (chồng lấn + toàn phần: quản trị viên phải có ít nhất một
---   cờ vai trò = 1). CHECK row-local CK_TK_PHAN_LOAI thi hành total/disjoint/overlap
---   ngay trong CREATE TABLE. Thuộc tính dẫn xuất (số sao trung bình,
+-- khóa chính/khóa ngoại đúng như hình. Phân cấp TAI_KHOAN áp dụng Step 8 theo từng
+--   chuyên biệt hóa (lecture 3A): cấp 1 rời nhau + toàn phần dùng Option 8C (Single
+--   relation with one type attribute LOAI_TAI_KHOAN); cấp 2 chồng lấn + toàn phần
+--   dùng Option 8D (Single relation with multiple type attributes LA_NGUOI_QUAN_LY /
+--   LA_NGUOI_KIEM_DUYET) vì 8C không biểu diễn được quản trị viên kiêm cả hai vai trò.
+--   CHECK row-local CK_TK_PHAN_LOAI thi hành total/disjoint/overlap ngay trong CREATE TABLE.
+--   Thuộc tính dẫn xuất (số sao trung bình,
 -- tổng thanh toán, tổng tiền thuốc, thành tiền, trạng thái khung giờ) KHÔNG
 -- lưu cột mà tính qua VIEW/FUNCTION (xem btl2_lich_hen_2.1_2.2.sql).
 -- KHUNG_GIO_HEN.GIO là THỜI ĐIỂM BẮT ĐẦU của lượt khám (đặc tả không quy định
@@ -105,67 +105,61 @@ DROP TABLE IF EXISTS TAI_KHOAN;
 GO
 
 -- ============================================================================
--- 2. TẠO BẢNG (Option 8D — Single relation with multiple type attributes)
---    Lecture 3A, Step 8: Option 8D tạo MỘT quan hệ L chứa thuộc tính của superclass
---    cộng thuộc tính của mọi subclass, kèm các thuộc tính loại Boolean t1..tm
---    (ti = 1 khi tuple thuộc subclass Si). Áp dụng MỘT phương án này cho cả hai
---    chuyên biệt hóa của phân cấp tài khoản:
---      * Cấp 1 TAI_KHOAN (rời nhau d, toàn phần): LA_BENH_NHAN / LA_BAC_SI /
---        LA_QUAN_TRI_VIEN — đúng một cờ = 1 trên mỗi dòng.
---      * Cấp 2 QUAN_TRI_VIEN (chồng lấn o, toàn phần): LA_NGUOI_QUAN_LY /
---        LA_NGUOI_KIEM_DUYET — quản trị viên phải giữ ít nhất một vai trò (cờ = 1),
---        bệnh nhân/bác sĩ luôn 0/0. Option 8C (một thuộc tính loại duy nhất) KHÔNG
---        biểu diễn được cấp 2 vì một quản trị viên có thể kiêm cả hai vai trò.
+-- 2. TẠO BẢNG (Step 8 theo từng chuyên biệt hóa: 8C cho cấp 1, 8D cho cấp 2)
+--    Lecture 3A, Step 8 cho phép chọn phương án riêng cho mỗi chuyên biệt hóa:
+--      * Cấp 1 TAI_KHOAN (rời nhau d, toàn phần) -> Option 8C: MỘT quan hệ chứa
+--        thuộc tính superclass + mọi subclass + MỘT thuộc tính loại LOAI_TAI_KHOAN
+--        chỉ subclass của tuple. 8C chỉ dùng được cho chuyên biệt hóa rời nhau.
+--      * Cấp 2 QUAN_TRI_VIEN (chồng lấn o, toàn phần) -> Option 8D: hai thuộc tính
+--        loại Boolean LA_NGUOI_QUAN_LY / LA_NGUOI_KIEM_DUYET (mỗi cờ = 1 khi tuple
+--        thuộc vai trò tương ứng). Một quản trị viên có thể có cả hai cờ = 1, điều
+--        mà một thuộc tính loại duy nhất của 8C không biểu diễn được.
 --    CHECK row-local CK_TK_PHAN_LOAI thi hành cả hai ràng buộc ngay khi INSERT/
 --    UPDATE (total + disjoint cấp 1, total cấp 2, dữ liệu riêng bắt buộc theo loại)
 --    nên không còn trạng thái "cha trần" trung gian như Option 8A (FK chỉ kiểm tra
 --    chiều con->cha, SQL Server không có deferred constraint ở COMMIT - xem chú
 --    thích mục 5 trong btl2_lich_hen_2.1_2.2.sql).
 --    BENH_NHAN/BAC_SI/QUAN_TRI_VIEN/NGUOI_QUAN_LY/NGUOI_KIEM_DUYET là VIEW lọc theo
---    cờ loại ở cuối mục 2; FK không tham chiếu VIEW được nên các tham chiếu nghiệp
---    vụ dùng khóa hợp thành (id, LA_x=1) trên TAI_KHOAN:
---      (MA_TAI_KHOAN, LA_BENH_NHAN=1)  -> đích bệnh nhân
---      (MA_TAI_KHOAN, LA_BAC_SI=1)     -> đích bác sĩ
---      (MA_TAI_KHOAN, LA_QUAN_TRI_VIEN=1) -> đích quản trị viên (con trỏ kiểm duyệt)
---      (MA_TAI_KHOAN, LA_NGUOI_QUAN_LY=1) -> đích người quản lý
+--    loại ở cuối mục 2; FK không tham chiếu VIEW được nên các tham chiếu nghiệp
+--    vụ dùng khóa hợp thành trên TAI_KHOAN:
+--      (MA_TAI_KHOAN, LOAI_TAI_KHOAN='Bệnh nhân')    -> đích bệnh nhân
+--      (MA_TAI_KHOAN, LOAI_TAI_KHOAN='Bác sĩ')       -> đích bác sĩ
+--      (MA_TAI_KHOAN, LOAI_TAI_KHOAN='Quản trị viên') -> đích quản trị viên (con trỏ kiểm duyệt)
+--      (MA_TAI_KHOAN, LA_NGUOI_QUAN_LY=1)            -> đích người quản lý
 --    NOTE ON '20 BẢNG' (sơ đồ 8A cũ): 5 quan hệ lớp con/role gộp vào TAI_KHOAN nên
 --    còn 15 bảng vật lý; 5 VIEW giữ lại các tên BENH_NHAN, BAC_SI, QUAN_TRI_VIEN,
 --    NGUOI_QUAN_LY, NGUOI_KIEM_DUYET cho mã ứng dụng.
 -- ============================================================================
 
--- Bảng 1: TÀI_KHOẢN (superclass + mọi subclass trong cùng một bảng vật lý, Option 8D)
--- Năm cờ loại Boolean nằm ngay sau MAT_KHAU. Hai cờ vai trò LA_NGUOI_QUAN_LY /
--- LA_NGUOI_KIEM_DUYET là NOT NULL DEFAULT 0 trên mọi dòng: bằng 0 ở bệnh nhân/
--- bác sĩ, và quản trị viên phải có ít nhất một cờ vai trò bằng 1 (CK_TK_PHAN_LOAI).
--- Cờ vai trò LA_NGUOI_KIEM_DUYET là thuộc tính loại của cấp 2, KHÔNG kiêm nhiệm
--- vai trò khóa phân loại của con trỏ MA_NGUOI_KIEM_DUYET: con trỏ dùng cột đồng
--- hành Boolean riêng NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN (=1) để FK hợp thành buộc
--- đích thuộc lớp quản trị viên; việc đích phải đang giữ vai trò NGƯỜI_KIỂM_DUYỆT
--- (LA_NGUOI_KIEM_DUYET=1 trên dòng đích) do trigger ở btl2 kiểm tra. Nhờ vậy
--- quản trị viên chỉ-là-người-quản-lý (vai trò kiểm duyệt = 0) tạo được bình thường
--- và không bị tính nhầm thành người kiểm duyệt chỉ vì có người kiểm duyệt mình.
+-- Bảng 1: TÀI_KHOẢN (superclass + mọi subclass trong cùng một bảng vật lý; 8C cấp 1 + 8D cấp 2)
+-- Thuộc tính loại cấp 1 là LOAI_TAI_KHOAN (8C, NOT NULL, đúng một giá trị trên mỗi dòng).
+-- Hai cờ vai trò cấp 2 LA_NGUOI_QUAN_LY / LA_NGUOI_KIEM_DUYET là NOT NULL DEFAULT 0 trên
+-- mọi dòng: bằng 0 ở bệnh nhân/bác sĩ, và quản trị viên phải có ít nhất một cờ vai trò
+-- bằng 1 (CK_TK_PHAN_LOAI). Cờ vai trò LA_NGUOI_KIEM_DUYET là thuộc tính loại của cấp 2,
+-- KHÔNG kiêm nhiệm vai trò khóa phân loại của con trỏ MA_NGUOI_KIEM_DUYET: con trỏ dùng
+-- cột đồng hành riêng LOAI_NGUOI_KIEM_DUYET (='Quản trị viên') để FK hợp thành buộc đích
+-- thuộc lớp quản trị viên; việc đích phải đang giữ vai trò NGƯỜI_KIỂM_DUYỆT
+-- (LA_NGUOI_KIEM_DUYET=1 trên dòng đích) do trigger ở btl2 kiểm tra. Nhờ vậy quản trị
+-- viên chỉ-là-người-quản-lý (vai trò kiểm duyệt = 0) tạo được bình thường và không bị
+-- tính nhầm thành người kiểm duyệt chỉ vì có người kiểm duyệt mình.
 -- CHECK dưới đây là row-local và được SQL Server thi hành ngay khi INSERT/UPDATE,
 -- kể cả với sa: không còn trạng thái "cha trần" trung gian.
 CREATE TABLE dbo.TAI_KHOAN (
     MA_TAI_KHOAN       INT IDENTITY(1,1) NOT NULL,
     TEN_DANG_NHAP      VARCHAR(50)   NOT NULL,
     MAT_KHAU           VARCHAR(255)  NOT NULL,
-    -- Năm thuộc tính loại Boolean của Option 8D:
-    LA_BENH_NHAN       BIT           NOT NULL,
-    LA_BAC_SI          BIT           NOT NULL,
-    LA_QUAN_TRI_VIEN   BIT           NOT NULL,
-    LA_NGUOI_QUAN_LY   BIT           NOT NULL DEFAULT 0,
-    LA_NGUOI_KIEM_DUYET BIT          NOT NULL DEFAULT 0,
+    LOAI_TAI_KHOAN     NVARCHAR(30)  NOT NULL
+        CONSTRAINT CK_TK_LOAI CHECK (LOAI_TAI_KHOAN IN (N'Bệnh nhân', N'Bác sĩ', N'Quản trị viên')),
     HO_TEN             NVARCHAR(100) NOT NULL,
     GIOI_TINH          NVARCHAR(10)  NOT NULL
         CONSTRAINT CK_TK_GIOITINH CHECK (GIOI_TINH IN (N'Nam', N'Nữ', N'Khác')),
     DIA_CHI_LIEN_HE    NVARCHAR(255) NOT NULL,
     NGAY_TAO           DATETIME      NOT NULL DEFAULT GETDATE(),
     NGAY_CAP_NHAT      DATETIME      NOT NULL DEFAULT GETDATE(),
-    -- Con trỏ người kiểm duyệt + cột đồng hành Boolean của đích (FK_TK_NGUOI_KIEM_DUYET_QTV):
+    -- Con trỏ người kiểm duyệt + cột đồng hành phân loại của đích (FK_TK_NGUOI_KIEM_DUYET_LOAI):
     MA_NGUOI_KIEM_DUYET INT          NULL,
-    NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN BIT NULL
-        CONSTRAINT CK_TK_KD_LA_QTV CHECK (NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN IS NULL OR NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN = 1),
+    LOAI_NGUOI_KIEM_DUYET NVARCHAR(30) NULL
+        CONSTRAINT CK_TK_LOAI_KIEM_DUYET CHECK (LOAI_NGUOI_KIEM_DUYET IS NULL OR LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'),
     -- Thuộc tính riêng của BENH_NHAN
     NHOM_MAU           VARCHAR(5)    NULL
         CONSTRAINT CK_TK_NHOMMAU CHECK (NHOM_MAU IS NULL OR NHOM_MAU IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')),
@@ -175,29 +169,31 @@ CREATE TABLE dbo.TAI_KHOAN (
         CONSTRAINT CK_TK_PHIKHAM CHECK (PHI_KHAM IS NULL OR PHI_KHAM > 0),
     MA_CHUYEN_KHOA     INT           NULL,
     MA_BS_GIAM_SAT     INT           NULL,
+    -- Thuộc tính loại Boolean cấp 2 của Option 8D (QUAN_TRI_VIEN chồng lấn):
+    LA_NGUOI_QUAN_LY   BIT           NOT NULL DEFAULT 0,
+    LA_NGUOI_KIEM_DUYET BIT          NOT NULL DEFAULT 0,
     CONSTRAINT PK_TAI_KHOAN PRIMARY KEY (MA_TAI_KHOAN),
     CONSTRAINT UQ_TK_TEN_DANG_NHAP UNIQUE (TEN_DANG_NHAP),
-    CONSTRAINT UQ_TK_ID_BN  UNIQUE (MA_TAI_KHOAN, LA_BENH_NHAN),
-    CONSTRAINT UQ_TK_ID_BS  UNIQUE (MA_TAI_KHOAN, LA_BAC_SI),
-    CONSTRAINT UQ_TK_ID_QTV UNIQUE (MA_TAI_KHOAN, LA_QUAN_TRI_VIEN),
+    CONSTRAINT UQ_TK_ID_LOAI UNIQUE (MA_TAI_KHOAN, LOAI_TAI_KHOAN),
     CONSTRAINT UQ_TK_ID_QL  UNIQUE (MA_TAI_KHOAN, LA_NGUOI_QUAN_LY),
     CONSTRAINT UQ_TK_ID_KD  UNIQUE (MA_TAI_KHOAN, LA_NGUOI_KIEM_DUYET),
+    CONSTRAINT UQ_TK_ID_KD_LOAI UNIQUE (MA_TAI_KHOAN, LOAI_NGUOI_KIEM_DUYET),
     CONSTRAINT CK_TK_CAPNHAT CHECK (NGAY_CAP_NHAT >= NGAY_TAO),
     CONSTRAINT CK_TK_GIAM_SAT_KHAC_BAN_THAN CHECK (MA_BS_GIAM_SAT IS NULL OR MA_BS_GIAM_SAT <> MA_TAI_KHOAN),
     CONSTRAINT CK_TK_KIEM_DUYET_CAP CHECK (
-        (MA_NGUOI_KIEM_DUYET IS NULL AND NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN IS NULL)
-     OR (MA_NGUOI_KIEM_DUYET IS NOT NULL AND NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN = 1
+        (MA_NGUOI_KIEM_DUYET IS NULL AND LOAI_NGUOI_KIEM_DUYET IS NULL)
+     OR (MA_NGUOI_KIEM_DUYET IS NOT NULL AND LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'
          AND MA_NGUOI_KIEM_DUYET <> MA_TAI_KHOAN)),
     CONSTRAINT CK_TK_PHAN_LOAI CHECK (
-        (LA_BENH_NHAN = 1 AND LA_BAC_SI = 0 AND LA_QUAN_TRI_VIEN = 0
+        (LOAI_TAI_KHOAN = N'Bệnh nhân'
             AND NHOM_MAU IS NOT NULL
             AND HOC_VI IS NULL AND PHI_KHAM IS NULL AND MA_CHUYEN_KHOA IS NULL AND MA_BS_GIAM_SAT IS NULL
             AND LA_NGUOI_QUAN_LY = 0 AND LA_NGUOI_KIEM_DUYET = 0)
-     OR (LA_BAC_SI = 1 AND LA_BENH_NHAN = 0 AND LA_QUAN_TRI_VIEN = 0
+     OR (LOAI_TAI_KHOAN = N'Bác sĩ'
             AND PHI_KHAM IS NOT NULL AND MA_CHUYEN_KHOA IS NOT NULL
             AND NHOM_MAU IS NULL
             AND LA_NGUOI_QUAN_LY = 0 AND LA_NGUOI_KIEM_DUYET = 0)
-     OR (LA_QUAN_TRI_VIEN = 1 AND LA_BENH_NHAN = 0 AND LA_BAC_SI = 0
+     OR (LOAI_TAI_KHOAN = N'Quản trị viên'
             AND (LA_NGUOI_QUAN_LY = 1 OR LA_NGUOI_KIEM_DUYET = 1)
             AND NHOM_MAU IS NULL
             AND HOC_VI IS NULL AND PHI_KHAM IS NULL AND MA_CHUYEN_KHOA IS NULL AND MA_BS_GIAM_SAT IS NULL)
@@ -215,12 +211,12 @@ CREATE TABLE dbo.SDT_TAI_KHOAN (
 -- Bảng 4 (số cũ): DỊ ỨNG BỆNH NHÂN (FK hợp thành tới bệnh nhân)
 CREATE TABLE dbo.DI_UNG_BENH_NHAN (
     MA_BENH_NHAN    INT           NOT NULL,
-    LA_BENH_NHAN    BIT           NOT NULL
-        CONSTRAINT CK_DIUNG_LA_BN CHECK (LA_BENH_NHAN = 1),
+    LOAI_TAI_KHOAN  NVARCHAR(30)  NOT NULL
+        CONSTRAINT CK_DIUNG_LOAI CHECK (LOAI_TAI_KHOAN = N'Bệnh nhân'),
     DI_UNG          NVARCHAR(100) NOT NULL,
     CONSTRAINT PK_DI_UNG_BENH_NHAN PRIMARY KEY (MA_BENH_NHAN, DI_UNG),
-    CONSTRAINT FK_DIUNG_BENH_NHAN FOREIGN KEY (MA_BENH_NHAN, LA_BENH_NHAN)
-        REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LA_BENH_NHAN)
+    CONSTRAINT FK_DIUNG_BENH_NHAN FOREIGN KEY (MA_BENH_NHAN, LOAI_TAI_KHOAN)
+        REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN)
 );
 
 -- Bảng 9 (theo số cũ): CHUYÊN_KHOA (tham chiếu manager qua khóa hợp thành)
@@ -246,40 +242,40 @@ GO
 ALTER TABLE dbo.TAI_KHOAN
     ADD CONSTRAINT FK_TK_GIAM_SAT FOREIGN KEY (MA_BS_GIAM_SAT) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN);
 GO
--- Con trỏ người kiểm duyệt: FK hợp thành qua cột đồng hành Boolean
--- NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN=1 đảm bảo đích là quản trị viên; cờ vai trò
--- LA_NGUOI_KIEM_DUYET=1 trên dòng đích do trigger trg_TAI_KHOAN_NguoiKiemDuyetHopLe
--- (btl2) kiểm tra, vì cờ vai trò không đồng thời là cột phân loại của con trỏ.
+-- Con trỏ người kiểm duyệt: FK hợp thành qua LOAI_NGUOI_KIEM_DUYET đảm bảo
+-- đích là quản trị viên; cờ vai trò LA_NGUOI_KIEM_DUYET=1 trên dòng đích do
+-- trigger trg_TAI_KHOAN_NguoiKiemDuyetHopLe (btl2) kiểm tra, vì cột vai trò
+-- không còn đồng thời là cột phân loại của con trỏ.
 ALTER TABLE dbo.TAI_KHOAN
-    ADD CONSTRAINT FK_TK_NGUOI_KIEM_DUYET_QTV FOREIGN KEY (MA_NGUOI_KIEM_DUYET, NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN)
-        REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LA_QUAN_TRI_VIEN);
+    ADD CONSTRAINT FK_TK_NGUOI_KIEM_DUYET_LOAI FOREIGN KEY (MA_NGUOI_KIEM_DUYET, LOAI_NGUOI_KIEM_DUYET)
+        REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN);
 GO
 
 -- VIEW tương thích tên lớp con/role (không phải bảng; không có FK nào trỏ vào đây)
 CREATE OR ALTER VIEW dbo.BENH_NHAN AS
-SELECT MA_TAI_KHOAN AS MA_BENH_NHAN, LA_BENH_NHAN, NHOM_MAU
+SELECT MA_TAI_KHOAN AS MA_BENH_NHAN, LOAI_TAI_KHOAN, NHOM_MAU
 FROM dbo.TAI_KHOAN
-WHERE LA_BENH_NHAN = 1;
+WHERE LOAI_TAI_KHOAN = N'Bệnh nhân';
 GO
 CREATE OR ALTER VIEW dbo.BAC_SI AS
-SELECT MA_TAI_KHOAN AS MA_BAC_SI, LA_BAC_SI, HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT
+SELECT MA_TAI_KHOAN AS MA_BAC_SI, LOAI_TAI_KHOAN, HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT
 FROM dbo.TAI_KHOAN
-WHERE LA_BAC_SI = 1;
+WHERE LOAI_TAI_KHOAN = N'Bác sĩ';
 GO
 CREATE OR ALTER VIEW dbo.QUAN_TRI_VIEN AS
-SELECT MA_TAI_KHOAN AS MA_QUAN_TRI_VIEN, LA_QUAN_TRI_VIEN, LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET
+SELECT MA_TAI_KHOAN AS MA_QUAN_TRI_VIEN, LOAI_TAI_KHOAN, LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET
 FROM dbo.TAI_KHOAN
-WHERE LA_QUAN_TRI_VIEN = 1;
+WHERE LOAI_TAI_KHOAN = N'Quản trị viên';
 GO
 CREATE OR ALTER VIEW dbo.NGUOI_QUAN_LY AS
 SELECT MA_TAI_KHOAN AS MA_NGUOI_QUAN_LY, LA_NGUOI_QUAN_LY
 FROM dbo.TAI_KHOAN
-WHERE LA_QUAN_TRI_VIEN = 1 AND LA_NGUOI_QUAN_LY = 1;
+WHERE LOAI_TAI_KHOAN = N'Quản trị viên' AND LA_NGUOI_QUAN_LY = 1;
 GO
 CREATE OR ALTER VIEW dbo.NGUOI_KIEM_DUYET AS
 SELECT MA_TAI_KHOAN AS MA_NGUOI_KIEM_DUYET, LA_NGUOI_KIEM_DUYET
 FROM dbo.TAI_KHOAN
-WHERE LA_QUAN_TRI_VIEN = 1 AND LA_NGUOI_KIEM_DUYET = 1;
+WHERE LOAI_TAI_KHOAN = N'Quản trị viên' AND LA_NGUOI_KIEM_DUYET = 1;
 GO
 
 -- Bảng 10: NHẬT_KÝ_ĐĂNG_NHẬP (FK #12)
@@ -323,11 +319,11 @@ CREATE TABLE LICH_LAM_VIEC (
     GIO_BAT_DAU      TIME           NOT NULL,
     GIO_KET_THUC     TIME           NOT NULL,
     MA_BAC_SI        INT            NOT NULL,
-    LA_BAC_SI        BIT            NOT NULL
-        CONSTRAINT CK_LLV_LA_BS CHECK (LA_BAC_SI = 1),
+    LOAI_TAI_KHOAN   NVARCHAR(30)   NOT NULL
+        CONSTRAINT CK_LLV_LOAI CHECK (LOAI_TAI_KHOAN = N'Bác sĩ'),
     CONSTRAINT CK_LLV_THOIGIAN CHECK (GIO_KET_THUC > GIO_BAT_DAU),
-    CONSTRAINT UQ_LLV_ID_BS UNIQUE (MA_LICH_LAM_VIEC, LA_BAC_SI),
-    CONSTRAINT FK_LLV_BAC_SI FOREIGN KEY (MA_BAC_SI, LA_BAC_SI) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LA_BAC_SI)
+    CONSTRAINT UQ_LLV_ID_LOAI UNIQUE (MA_LICH_LAM_VIEC, LOAI_TAI_KHOAN),
+    CONSTRAINT FK_LLV_BAC_SI FOREIGN KEY (MA_BAC_SI, LOAI_TAI_KHOAN) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN)
 );
 
 -- Bảng 14: KHUNG_GIỜ_HẸN (ngày + giờ; trạng thái là thuộc tính dẫn xuất - FK #16)
@@ -355,9 +351,9 @@ CREATE TABLE LICH_HEN (
     MA_BENH_NHAN     INT           NOT NULL,
     MA_KHUNG_GIO_HEN INT           NOT NULL,
     CONSTRAINT CK_LH_NGAYCAPNHAT CHECK (NGAY_CAP_NHAT >= NGAY_DAT),
-    LA_BENH_NHAN     BIT            NOT NULL
-        CONSTRAINT CK_LH_LA_BN CHECK (LA_BENH_NHAN = 1),
-    CONSTRAINT FK_LH_BENH_NHAN     FOREIGN KEY (MA_BENH_NHAN, LA_BENH_NHAN) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LA_BENH_NHAN),
+    LOAI_BENH_NHAN   NVARCHAR(30)   NOT NULL
+        CONSTRAINT CK_LH_LOAI_BN CHECK (LOAI_BENH_NHAN = N'Bệnh nhân'),
+    CONSTRAINT FK_LH_BENH_NHAN     FOREIGN KEY (MA_BENH_NHAN, LOAI_BENH_NHAN) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN),
     CONSTRAINT FK_LH_KHUNG_GIO_HEN FOREIGN KEY (MA_KHUNG_GIO_HEN) REFERENCES KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN)
 );
 GO
@@ -463,7 +459,7 @@ GO
 -- 4. NẠP DỮ LIỆU MẪU (khớp khóa ngoại từ trên xuống dưới)
 -- ============================================================================
 
--- 4.1. TAI_KHOAN (Option 8D) — nạp theo thứ tự giải quyết vòng FK:
+-- 4.1. TAI_KHOAN (8C+8D) — nạp theo thứ tự giải quyết vòng FK:
 --      bệnh nhân (1..5) -> quản trị viên kiêm nhiệm (ép id 11 bằng IDENTITY_INSERT)
 --      -> CHUYEN_KHOA (manager=11) -> bác sĩ (ép id 6..10 bằng IDENTITY_INSERT)
 --      -> RESEED,11 -> hai quản trị viên đơn vai trò (id tự sinh 12, 13)
@@ -473,20 +469,20 @@ GO
 --      IDENTITY_INSERT tường minh cho 6..10/11 giữ đúng các id mẫu mà mọi bảng
 --      tham chiếu bên dưới dùng, và thứ tự seed của identity luôn = MAX(id).
 INSERT INTO dbo.TAI_KHOAN
-  (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
+  (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
 VALUES
-  (N'bn_annguyen', N'hash_pw_01', 1, 0, 0, N'Nguyễn Văn An', N'Nam', N'12 Lê Lợi, Quận 1, TP.HCM', N'O+'),
-  (N'bn_binhtran', N'hash_pw_02', 1, 0, 0, N'Trần Thị Bình', N'Nữ', N'45 Nguyễn Huệ, Quận 1, TP.HCM', N'A+'),
-  (N'bn_chaule', N'hash_pw_03', 1, 0, 0, N'Lê Minh Châu', N'Nữ', N'88 Cách Mạng Tháng 8, Quận 3', N'B+'),
-  (N'bn_dungpham', N'hash_pw_04', 1, 0, 0, N'Phạm Quốc Dũng', N'Nam', N'210 Phan Xích Long, Phú Nhuận', N'AB+'),
-  (N'bn_emhoang', N'hash_pw_05', 1, 0, 0, N'Hoàng Gia Em', N'Nam', N'15 Võ Văn Ngân, Thủ Đức, TP.HCM', N'O-');
+  (N'bn_annguyen', N'hash_pw_01', N'Bệnh nhân', N'Nguyễn Văn An', N'Nam', N'12 Lê Lợi, Quận 1, TP.HCM', N'O+'),
+  (N'bn_binhtran', N'hash_pw_02', N'Bệnh nhân', N'Trần Thị Bình', N'Nữ', N'45 Nguyễn Huệ, Quận 1, TP.HCM', N'A+'),
+  (N'bn_chaule', N'hash_pw_03', N'Bệnh nhân', N'Lê Minh Châu', N'Nữ', N'88 Cách Mạng Tháng 8, Quận 3', N'B+'),
+  (N'bn_dungpham', N'hash_pw_04', N'Bệnh nhân', N'Phạm Quốc Dũng', N'Nam', N'210 Phan Xích Long, Phú Nhuận', N'AB+'),
+  (N'bn_emhoang', N'hash_pw_05', N'Bệnh nhân', N'Hoàng Gia Em', N'Nam', N'15 Võ Văn Ngân, Thủ Đức, TP.HCM', N'O-');
 GO
 SET IDENTITY_INSERT dbo.TAI_KHOAN ON;
 INSERT INTO dbo.TAI_KHOAN
-  (MA_TAI_KHOAN, TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+  (MA_TAI_KHOAN, TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
    LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET)
 VALUES
-  (11, N'admin_hethong', N'hash_pw_11', 0, 0, 1, N'Quản trị viên hệ thống', N'Khác', N'100 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 1, 1);
+  (11, N'admin_hethong', N'hash_pw_11', N'Quản trị viên', N'Quản trị viên hệ thống', N'Khác', N'100 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 1, 1);
 SET IDENTITY_INSERT dbo.TAI_KHOAN OFF;
 GO
 
@@ -505,14 +501,14 @@ INSERT INTO dbo.CHUYEN_KHOA (TEN_CHUYEN_KHOA, GIA_THAM_CHIEU, MA_NGUOI_QUAN_LY, 
 -- có đúng một bác sĩ với PHI_KHAM khớp GIA_THAM_CHIEU.
 SET IDENTITY_INSERT dbo.TAI_KHOAN ON;
 INSERT INTO dbo.TAI_KHOAN
-  (MA_TAI_KHOAN, TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+  (MA_TAI_KHOAN, TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
    HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT)
 VALUES
-  (6,  N'bs_minhvo',   N'hash_pw_06', 0, 1, 0, N'Võ Hoàng Minh',  N'Nam', N'22 Hai Bà Trưng, Quận 1, TP.HCM',       N'Thạc sĩ, Bác sĩ', 200000, 1, NULL),
-  (7,  N'bs_lanhuynh', N'hash_pw_07', 0, 1, 0, N'Huỳnh Ngọc Lan', N'Nữ',  N'9 Pasteur, Quận 3, TP.HCM',              N'Tiến sĩ, Bác sĩ', 350000, 2, NULL),
-  (8,  N'bs_hungdo',   N'hash_pw_08', 0, 1, 0, N'Đỗ Mạnh Hùng',   N'Nam', N'180 Trần Hưng Đạo, Quận 5, TP.HCM',     N'Bác sĩ CKI',      250000, 3, NULL),
-  (9,  N'bs_thaochu',  N'hash_pw_09', 0, 1, 0, N'Chu Thị Thảo',   N'Nữ',  N'72 Hoàng Diệu 2, Thủ Đức, TP.HCM',       N'Bác sĩ',          250000, 4, NULL),
-  (10, N'bs_khoabui',  N'hash_pw_10', 0, 1, 0, N'Bùi Anh Khoa',   N'Nam', N'250 Cộng Hòa, Tân Bình, TP.HCM',        N'Bác sĩ CKII',     300000, 5, 6);
+  (6,  N'bs_minhvo',   N'hash_pw_06', N'Bác sĩ', N'Võ Hoàng Minh',  N'Nam', N'22 Hai Bà Trưng, Quận 1, TP.HCM',       N'Thạc sĩ, Bác sĩ', 200000, 1, NULL),
+  (7,  N'bs_lanhuynh', N'hash_pw_07', N'Bác sĩ', N'Huỳnh Ngọc Lan', N'Nữ',  N'9 Pasteur, Quận 3, TP.HCM',              N'Tiến sĩ, Bác sĩ', 350000, 2, NULL),
+  (8,  N'bs_hungdo',   N'hash_pw_08', N'Bác sĩ', N'Đỗ Mạnh Hùng',   N'Nam', N'180 Trần Hưng Đạo, Quận 5, TP.HCM',     N'Bác sĩ CKI',      250000, 3, NULL),
+  (9,  N'bs_thaochu',  N'hash_pw_09', N'Bác sĩ', N'Chu Thị Thảo',   N'Nữ',  N'72 Hoàng Diệu 2, Thủ Đức, TP.HCM',       N'Bác sĩ',          250000, 4, NULL),
+  (10, N'bs_khoabui',  N'hash_pw_10', N'Bác sĩ', N'Bùi Anh Khoa',   N'Nam', N'250 Cộng Hòa, Tân Bình, TP.HCM',        N'Bác sĩ CKII',     300000, 5, 6);
 SET IDENTITY_INSERT dbo.TAI_KHOAN OFF;
 GO
 
@@ -523,21 +519,21 @@ GO
 -- hai id tự sinh tiếp theo đúng là 12, 13.
 DBCC CHECKIDENT ('dbo.TAI_KHOAN', RESEED, 11);
 INSERT INTO dbo.TAI_KHOAN
-  (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+  (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
    LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET)
 VALUES
-  (N'admin_quanly',     N'hash_pw_12', 0, 0, 1, N'Quản trị viên quản lý',     N'Khác', N'102 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 1, 0),
-  (N'admin_kiemduyet',  N'hash_pw_13', 0, 0, 1, N'Quản trị viên kiểm duyệt',  N'Khác', N'104 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 0, 1);
+  (N'admin_quanly',     N'hash_pw_12', N'Quản trị viên', N'Quản trị viên quản lý',     N'Khác', N'102 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 1, 0),
+  (N'admin_kiemduyet',  N'hash_pw_13', N'Quản trị viên', N'Quản trị viên kiểm duyệt',  N'Khác', N'104 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 0, 1);
 -- Đồng bộ identity với MAX(id)=13: tài khoản mới đầu tiên sau seed nhận 14.
 DBCC CHECKIDENT ('dbo.TAI_KHOAN', RESEED, 13);
 GO
 
 -- Người kiểm duyệt của mọi tài khoản thường (trừ các quản trị viên) = 11.
--- Chỉ đặt con trỏ + cột đồng hành Boolean của con trỏ; cờ vai trò
--- LA_NGUOI_KIEM_DUYET của dòng được kiểm duyệt giữ nguyên (0 với bệnh nhân/
--- bác sĩ) — xem ghi chú ở bảng TAI_KHOAN.
+-- Chỉ đặt con trỏ + cột phân loại của con trỏ; cờ vai trò LA_NGUOI_KIEM_DUYET
+-- của dòng được kiểm duyệt giữ nguyên (0 với bệnh nhân/bác sĩ) — xem ghi
+-- chú ở bảng TAI_KHOAN.
 UPDATE dbo.TAI_KHOAN
-SET MA_NGUOI_KIEM_DUYET = 11, NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN = 1
+SET MA_NGUOI_KIEM_DUYET = 11, LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'
 WHERE MA_TAI_KHOAN IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
 GO
 
@@ -564,23 +560,23 @@ INSERT INTO dbo.NHAT_KY_DANG_NHAP (THOI_DIEM_DANG_NHAP, THOI_DIEM_DANG_XUAT, MA_
 ('2026-12-09 08:05:00', '2026-12-09 08:30:00', 12),
 ('2026-12-09 08:40:00', '2026-12-09 09:00:00', 13);
 
--- 4.4. DỊ ỨNG BỆNH NHÂN (FK hợp thành tới (id, LA_BENH_NHAN=1))
-INSERT INTO dbo.DI_UNG_BENH_NHAN (MA_BENH_NHAN, LA_BENH_NHAN, DI_UNG) VALUES
-(1, 1, N'Penicillin'),
-(1, 1, N'Hải sản có vỏ'),
-(2, 1, N'Aspirin'),
-(4, 1, N'Phấn hoa'),
-(5, 1, N'Sữa bò');
+-- 4.4. DỊ ỨNG BỆNH NHÂN (FK hợp thành tới (id, 'Bệnh nhân'))
+INSERT INTO dbo.DI_UNG_BENH_NHAN (MA_BENH_NHAN, LOAI_TAI_KHOAN, DI_UNG) VALUES
+(1, N'Bệnh nhân', N'Penicillin'),
+(1, N'Bệnh nhân', N'Hải sản có vỏ'),
+(2, N'Bệnh nhân', N'Aspirin'),
+(4, N'Bệnh nhân', N'Phấn hoa'),
+(5, N'Bệnh nhân', N'Sữa bò');
 
 -- 4.5. CHUYEN_KHOA đã được tạo ở mục 2 (bảng), nạp ở đây.
 -- 4.6. LỊCH_LAM_VIEC theo tuần (1=T2..7=CN) + KHUNG_GIO_HEN (ngày/giờ cụ thể).
 --      Ngày mẫu: 01/12/2026=T3(2), 02/12=T4(3), 03/12=T5(4), 04/12=T6(5), 09/12=T4(3).
-INSERT INTO dbo.LICH_LAM_VIEC (THU_TRONG_TUAN, GIO_BAT_DAU, GIO_KET_THUC, MA_BAC_SI, LA_BAC_SI) VALUES
-(2, '08:00:00', '12:00:00', 6, 1),   -- ID 1: BS Minh, thứ 3
-(3, '08:00:00', '12:00:00', 7, 1),   -- ID 2: BS Lan, thứ 4
-(4, '13:30:00', '17:30:00', 8, 1),   -- ID 3: BS Hùng, thứ 5
-(5, '08:00:00', '11:30:00', 9, 1),   -- ID 4: BS Thảo, thứ 6
-(3, '08:00:00', '12:00:00', 10, 1);  -- ID 5: BS Khoa, thứ 4
+INSERT INTO dbo.LICH_LAM_VIEC (THU_TRONG_TUAN, GIO_BAT_DAU, GIO_KET_THUC, MA_BAC_SI, LOAI_TAI_KHOAN) VALUES
+(2, '08:00:00', '12:00:00', 6, N'Bác sĩ'),   -- ID 1: BS Minh, thứ 3
+(3, '08:00:00', '12:00:00', 7, N'Bác sĩ'),   -- ID 2: BS Lan, thứ 4
+(4, '13:30:00', '17:30:00', 8, N'Bác sĩ'),   -- ID 3: BS Hùng, thứ 5
+(5, '08:00:00', '11:30:00', 9, N'Bác sĩ'),   -- ID 4: BS Thảo, thứ 6
+(3, '08:00:00', '12:00:00', 10, N'Bác sĩ');  -- ID 5: BS Khoa, thứ 4
 
 INSERT INTO dbo.KHUNG_GIO_HEN (NGAY, GIO, MA_LICH_LAM_VIEC) VALUES
 ('2026-12-01', '08:00:00', 1),  -- ID 1 (đã đặt)
@@ -624,20 +620,20 @@ ORDER BY f.MA_LICH_LAM_VIEC, f.NGAY, f.GIO;
 GO
 
 -- 4.7. LỊCH_HẸN (IDs: 1..6)
-INSERT INTO LICH_HEN (MA_BENH_NHAN, LA_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
-(1, 1, 1, '2026-11-28 09:15:00', N'Đau thượng vị, ợ chua kéo dài 1 tuần',   N'Hoàn thành',    '2026-12-01 08:25:00'),
-(2, 1, 2, '2026-11-29 10:00:00', N'Sốt nhẹ, mệt mỏi, đau đầu',             N'Hoàn thành',    '2026-12-01 08:55:00'),
-(4, 1, 3, '2026-11-30 14:20:00', N'Đo huyết áp định kỳ, tức ngực nhẹ',     N'Hoàn thành',    '2026-12-02 09:25:00'),
-(5, 1, 4, '2026-12-01 08:45:00', N'Trẻ ho có đờm, sổ mũi 3 ngày',          N'Hoàn thành',    '2026-12-03 14:25:00'),
-(3, 1, 5, '2026-12-02 16:10:00', N'Nổi mẩn đỏ ngứa ở hai cánh tay',        N'Hoàn thành',    '2026-12-04 09:50:00'),
-(1, 1, 6, '2026-12-06 11:00:00', N'Đau rát họng, nghẹt mũi khi trời lạnh', N'Đã xác nhận',   '2026-12-06 11:00:00');
+INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
+(1, N'Bệnh nhân', 1, '2026-11-28 09:15:00', N'Đau thượng vị, ợ chua kéo dài 1 tuần',   N'Hoàn thành',    '2026-12-01 08:25:00'),
+(2, N'Bệnh nhân', 2, '2026-11-29 10:00:00', N'Sốt nhẹ, mệt mỏi, đau đầu',             N'Hoàn thành',    '2026-12-01 08:55:00'),
+(4, N'Bệnh nhân', 3, '2026-11-30 14:20:00', N'Đo huyết áp định kỳ, tức ngực nhẹ',     N'Hoàn thành',    '2026-12-02 09:25:00'),
+(5, N'Bệnh nhân', 4, '2026-12-01 08:45:00', N'Trẻ ho có đờm, sổ mũi 3 ngày',          N'Hoàn thành',    '2026-12-03 14:25:00'),
+(3, N'Bệnh nhân', 5, '2026-12-02 16:10:00', N'Nổi mẩn đỏ ngứa ở hai cánh tay',        N'Hoàn thành',    '2026-12-04 09:50:00'),
+(1, N'Bệnh nhân', 6, '2026-12-06 11:00:00', N'Đau rát họng, nghẹt mũi khi trời lạnh', N'Đã xác nhận',   '2026-12-06 11:00:00');
 
 -- 4.7b. Một lịch hẹn ĐÃ HỦY (ID 7) trên khung giờ 7: dòng vẫn nằm trong bảng
 --      (xóa mềm) nhưng khung giờ ở trạng thái Trống và đặt lại được — đây là
 --      trường hợp filtered unique index ở mục 2 cho phép, còn UNIQUE cứng cũ
 --      sẽ chặn vĩnh viễn việc đặt lại khung giờ này.
-INSERT INTO LICH_HEN (MA_BENH_NHAN, LA_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
-(2, 1, 7, '2026-12-07 10:15:00', N'Đau bụng dưới âm ỉ, cần khám lại', N'Đã hủy', '2026-12-08 09:00:00');
+INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
+(2, N'Bệnh nhân', 7, '2026-12-07 10:15:00', N'Đau bụng dưới âm ỉ, cần khám lại', N'Đã hủy', '2026-12-08 09:00:00');
 
 -- 4.8. ĐÁNH_GIÁ (IDs: 1..5) + LỊCH_SỬ_Y_TẾ (IDs: 1..5)
 INSERT INTO DANH_GIA (MA_LICH_HEN, SO_SAO, NHAN_XET) VALUES
@@ -879,8 +875,8 @@ BEGIN
         BEGIN TRANSACTION;
             EXEC sp_LichHen_KiemTraKhungGio @MaBenhNhan, @MaKhungGioHen, NULL, @MaBacSi OUTPUT;
 
-            INSERT INTO LICH_HEN (MA_BENH_NHAN, LA_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT)
-            VALUES (@MaBenhNhan, 1, @MaKhungGioHen, @Now, LTRIM(RTRIM(@TrieuChung)), N'Chờ xác nhận', @Now);
+            INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT)
+            VALUES (@MaBenhNhan, N'Bệnh nhân', @MaKhungGioHen, @Now, LTRIM(RTRIM(@TrieuChung)), N'Chờ xác nhận', @Now);
             SET @MaLichHenMoi = SCOPE_IDENTITY();
         COMMIT TRANSACTION;
     END TRY
@@ -1216,28 +1212,26 @@ SELECT bs.MA_TAI_KHOAN AS MA_BAC_SI,
                JOIN KHUNG_GIO_HEN kgh ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
                JOIN LICH_LAM_VIEC llv ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
                WHERE llv.MA_BAC_SI = bs.MA_TAI_KHOAN), 0) AS SO_SAO_TRUNG_BINH
-FROM dbo.TAI_KHOAN bs WHERE bs.LA_BAC_SI = 1;
+FROM dbo.TAI_KHOAN bs WHERE bs.LOAI_TAI_KHOAN = N'Bác sĩ';
 GO
 
---| 5. PHÂN CẤP TÀI KHOẢN — OPTION 8D, MỘT QUAN HỆ + THUỘC TÍNH LOẠI BOOLEAN (đặc tả mục 1.2 + 1.3) |
+--| 5. PHÂN CẤP TÀI KHOẢN — STEP 8: 8C CẤP 1 + 8D CẤP 2, MỘT QUAN HỆ (đặc tả mục 1.2 + 1.3) |
 -- Thiết kế cũ (Option 8A với 5 bảng con riêng) KHÔNG thi hành được
 -- total participation bằng FK/CHECK: FK CHILD->PARENT chỉ kiểm tra chiều con->cha;
 -- không có chiều ngược lại, nên cha trần (parent không có con) và xóa con cuối
 -- vẫn hợp lệ. SQL Server không có deferred FK/assertion ở commit.
--- Thiết kế hiện tại (BTL.sql mục 2): Option 8D — MỘT quan hệ TAI_KHOAN chứa
--- thuộc tính của superclass và mọi subclass, kèm năm thuộc tính loại Boolean
--- (LA_BENH_NHAN/LA_BAC_SI/LA_QUAN_TRI_VIEN cho chuyên biệt hóa rời nhau cấp 1;
--- LA_NGUOI_QUAN_LY/LA_NGUOI_KIEM_DUYET cho chuyên biệt hóa chồng lấn cấp 2).
--- CHECK row-local CK_TK_PHAN_LOAI thi hành đúng-một-loại cấp 1, ít-nhất-một-vai-trò
--- cấp 2 và dữ liệu bắt buộc của loại đó ngay trong cùng dòng.
+-- Thiết kế hiện tại (BTL.sql mục 2): Step 8 theo từng chuyên biệt hóa trong MỘT
+-- quan hệ TAI_KHOAN — cấp 1 (rời nhau) dùng Option 8C với thuộc tính loại duy nhất
+-- LOAI_TAI_KHOAN; cấp 2 (chồng lấn) dùng Option 8D với hai thuộc tính loại Boolean
+-- LA_NGUOI_QUAN_LY/LA_NGUOI_KIEM_DUYET (NOT NULL DEFAULT 0). CHECK row-local
+-- CK_TK_PHAN_LOAI thi hành đúng-một-loại cấp 1, ít-nhất-một-vai-trò cấp 2 và dữ liệu
+-- bắt buộc của loại đó ngay trong cùng dòng.
 -- BENH_NHAN/BAC_SI/QUAN_TRI_VIEN/NGUOI_QUAN_LY/NGUOI_KIEM_DUYET là VIEW lọc.
--- Tham chiếu ngoài dùng khóa hợp thành trên TAI_KHOAN: (id, LA_BENH_NHAN=1) cho
--- bệnh nhân, (id, LA_BAC_SI=1) cho bác sĩ, (id, LA_QUAN_TRI_VIEN=1) cho quản trị
--- viên và cho con trỏ người kiểm duyệt (qua cột đồng hành Boolean
--- NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN), (id, LA_NGUOI_QUAN_LY=1) cho người quản lý.
--- Cờ LA_NGUOI_KIEM_DUYET chỉ là thuộc tính loại cấp 2 trên dòng quản trị viên,
--- không làm khóa phân loại của con trỏ kiểm duyệt (xem ghi chú ở BTL.sql mục 2
--- và mục 9 ở file này).
+-- Tham chiếu ngoài dùng khóa hợp thành trên TAI_KHOAN: (id, LOAI) cho bệnh nhân/
+-- bác sĩ/quản trị viên và cho con trỏ người kiểm duyệt (qua cột đồng hành
+-- LOAI_NGUOI_KIEM_DUYET), (id, LA_NGUOI_QUAN_LY=1) cho người quản lý. Cờ
+-- LA_NGUOI_KIEM_DUYET chỉ là thuộc tính loại cấp 2 trên dòng quản trị viên, không
+-- làm khóa phân loại của con trỏ kiểm duyệt (xem ghi chú ở BTL.sql mục 2 và mục 9).
 
 -- 5.2 Thủ tục tạo tài khoản (một INSERT duy nhất vào TAI_KHOAN; vẫn giữ chữ ký
 --     cũ để mã gọi không đổi). Nếu dữ liệu con không hợp lệ (vd PHI_KHAM NULL
@@ -1257,9 +1251,9 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
+        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
     VALUES
-        (@TenDangNhap, @MatKhau, 1, 0, 0, @HoTen, @GioiTinh, @DiaChiLienHe, @NhomMau);
+        (@TenDangNhap, @MatKhau, N'Bệnh nhân', @HoTen, @GioiTinh, @DiaChiLienHe, @NhomMau);
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
 END
 GO
@@ -1280,10 +1274,10 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
          HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT)
     VALUES
-        (@TenDangNhap, @MatKhau, 0, 1, 0, @HoTen, @GioiTinh, @DiaChiLienHe,
+        (@TenDangNhap, @MatKhau, N'Bác sĩ', @HoTen, @GioiTinh, @DiaChiLienHe,
          @HocVi, @PhiKham, @MaChuyenKhoa, @MaBsGiamSat);
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
 END
@@ -1309,10 +1303,10 @@ BEGIN
     IF ISNULL(@LaNguoiQuanLy, 0) = 0 AND ISNULL(@LaNguoiKiemDuyet, 0) = 0
         THROW 52014, N'Quản trị viên phải thuộc ít nhất một vai trò: NGƯỜI_QUẢN_LÝ và/hoặc NGƯỜI_KIỂM_DUYỆT.', 1;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
          LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET)
     VALUES
-        (@TenDangNhap, @MatKhau, 0, 0, 1, @HoTen, @GioiTinh, @DiaChiLienHe,
+        (@TenDangNhap, @MatKhau, N'Quản trị viên', @HoTen, @GioiTinh, @DiaChiLienHe,
          CAST(ISNULL(@LaNguoiQuanLy, 0) AS BIT),
          CAST(ISNULL(@LaNguoiKiemDuyet, 0) AS BIT));
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
@@ -1565,7 +1559,7 @@ BEGIN
     FROM inserted i
     JOIN dbo.TAI_KHOAN s ON s.MA_TAI_KHOAN = i.MA_BS_GIAM_SAT
     WHERE i.MA_BS_GIAM_SAT IS NOT NULL
-      AND (i.LA_BAC_SI <> 1 OR s.LA_BAC_SI <> 1);
+      AND (i.LOAI_TAI_KHOAN <> N'Bác sĩ' OR s.LOAI_TAI_KHOAN <> N'Bác sĩ');
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52041, @Msg, 1; END
 END
 GO
@@ -1585,7 +1579,7 @@ BEGIN
     FROM inserted i
     JOIN dbo.TAI_KHOAN r ON r.MA_TAI_KHOAN = i.MA_NGUOI_KIEM_DUYET
     WHERE i.MA_NGUOI_KIEM_DUYET IS NOT NULL
-      AND (r.LA_QUAN_TRI_VIEN <> 1 OR r.LA_NGUOI_KIEM_DUYET <> 1);
+      AND (r.LOAI_TAI_KHOAN <> N'Quản trị viên' OR r.LA_NGUOI_KIEM_DUYET <> 1);
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52042, @Msg, 1; END
 
     -- Không hạ vai trò kiểm duyệt (1 -> 0/NULL) của một tài khoản đang được
@@ -1625,7 +1619,7 @@ BEGIN
                     + CAST(i.MA_BS_GIAM_SAT AS NVARCHAR(20)) + N'/' AS NVARCHAR(4000)) AS DuongDan,
                1 AS Bac
         FROM inserted i
-        WHERE i.LA_BAC_SI = 1 AND i.MA_BS_GIAM_SAT IS NOT NULL
+        WHERE i.LOAI_TAI_KHOAN = N'Bác sĩ' AND i.MA_BS_GIAM_SAT IS NOT NULL
         UNION ALL
         SELECT c.BatDau,
                b.MA_BS_GIAM_SAT,
@@ -1885,7 +1879,7 @@ GO
 --     KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN, NGAY, GIO, MA_LICH_LAM_VIEC)
 --     LICH_LAM_VIEC(MA_LICH_LAM_VIEC, MA_BAC_SI)
 --     TAI_KHOAN la bang vat ly duy nhat cho ca benh nhan lan bac si
---       (Option 8D, LA_BENH_NHAN/LA_BAC_SI = 1),
+--       (8C cap 1, LOAI_TAI_KHOAN = N'Benh nhan'/'Bac si'),
 --       bac si co MA_CHUYEN_KHOA ngay tren TAI_KHOAN; VIEW BENH_NHAN/BAC_SI
 --       chi la view loc theo loai (khong dung trong thu tuc nay).
 --     CHUYEN_KHOA(MA_CHUYEN_KHOA, TEN_CHUYEN_KHOA)
@@ -1983,14 +1977,14 @@ BEGIN
     FROM dbo.LICH_HEN lh
     JOIN dbo.TAI_KHOAN bn
         ON bn.MA_TAI_KHOAN = lh.MA_BENH_NHAN
-       AND bn.LA_BENH_NHAN = 1
+       AND bn.LOAI_TAI_KHOAN = N'Bệnh nhân'
     JOIN dbo.KHUNG_GIO_HEN kgh
         ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
     JOIN dbo.LICH_LAM_VIEC llv
         ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
     JOIN dbo.TAI_KHOAN bs
         ON bs.MA_TAI_KHOAN = llv.MA_BAC_SI
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     JOIN dbo.CHUYEN_KHOA ck
         ON ck.MA_CHUYEN_KHOA = bs.MA_CHUYEN_KHOA
     LEFT JOIN dbo.DANH_GIA dg
@@ -2055,7 +2049,7 @@ GO
 -- *** GIA DINH TEN SCHEMA (QUAN TRONG KHI MERGE Voi nhanh sua schema):
 --   Khoa vao dung ten hien tai tren nhanh main:
 --     CHUYEN_KHOA(MA_CHUYEN_KHOA, TEN_CHUYEN_KHOA)
---     TAI_KHOAN(MA_TAI_KHOAN, LA_BAC_SI, MA_CHUYEN_KHOA) -- bac si (Option 8D)
+--     TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN, MA_CHUYEN_KHOA) -- bac si (8C)
 --     LICH_LAM_VIEC(MA_LICH_LAM_VIEC, MA_BAC_SI)
 --     KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN, NGAY, GIO, MA_LICH_LAM_VIEC)
 --     LICH_HEN(MA_LICH_HEN, MA_BENH_NHAN, MA_KHUNG_GIO_HEN, TRANG_THAI)
@@ -2068,7 +2062,7 @@ GO
 --   Chuoi JOIN la 1:1 tu LICH_HEN xuong LICH_SU_Y_TE/HOA_DON/DON_THUOC/DANH_GIA
 --   (unique constraints) nen COUNT/SUM khong bi phinh do fan-out cua
 --   CHI_TIET_DON_THUOC - chi tiet thuoc chi vao qua VIEW da SUM san.
---   Neu nhanh schema doi ten bang/cot/view hoac bo mo hinh Option 8D thi phai sua lai JOIN.
+--   Neu nhanh schema doi ten bang/cot/view hoac bo mo hinh STI (8C+8D) thi phai sua lai JOIN.
 --
 -- GHI CHU: RS1 LEFT JOIN tu CHUYEN_KHOA nen chuyen khoa chua co lich hen van
 --   hien (so = 0) khi khong co loc ngay; khi co @TuNgay/@DenNgay, chuyen khoa
@@ -2127,7 +2121,7 @@ BEGIN
     FROM dbo.CHUYEN_KHOA ck
     LEFT JOIN dbo.TAI_KHOAN bs
         ON bs.MA_CHUYEN_KHOA = ck.MA_CHUYEN_KHOA
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     LEFT JOIN dbo.LICH_LAM_VIEC llv
         ON llv.MA_BAC_SI = bs.MA_TAI_KHOAN
     LEFT JOIN dbo.KHUNG_GIO_HEN kgh
@@ -2169,7 +2163,7 @@ BEGIN
         ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
     JOIN dbo.TAI_KHOAN bs
         ON bs.MA_TAI_KHOAN = llv.MA_BAC_SI
-       AND bs.LA_BAC_SI = 1
+       AND bs.LOAI_TAI_KHOAN = N'Bác sĩ'
     LEFT JOIN dbo.LICH_SU_Y_TE lsyt
         ON lsyt.MA_LICH_HEN = lh.MA_LICH_HEN
     LEFT JOIN dbo.v_HoaDon vh
@@ -2232,7 +2226,7 @@ GO
 --
 -- *** GIA DINH TEN SCHEMA (QUAN TRONG KHI MERGE Voi nhanh sua schema):
 --   Khoa vao dung ten hien tai tren nhanh main:
---     TAI_KHOAN(MA_TAI_KHOAN, LA_BAC_SI, HO_TEN)      -- bac si (Option 8D)
+--     TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN, HO_TEN)      -- bac si (8C)
 --     LICH_SU_Y_TE(MA_LICH_SU_Y_TE, MA_LICH_HEN)
 --     DON_THUOC(MA_DON_THUOC, MA_LICH_SU_Y_TE)              -- 1:1
 --     CHI_TIET_DON_THUOC(MA_DON_THUOC, SO_THU_TU, SO_LUONG, DON_GIA_KHI_KE)
@@ -2327,7 +2321,7 @@ BEGIN
         RETURN;
     IF NOT EXISTS (
         SELECT 1 FROM dbo.TAI_KHOAN
-        WHERE MA_TAI_KHOAN = @MaBacSi AND LA_BAC_SI = 1)
+        WHERE MA_TAI_KHOAN = @MaBacSi AND LOAI_TAI_KHOAN = N'Bác sĩ')
         RETURN;
 
     DECLARE @MaLichHen INT, @MaBenhNhan INT, @HoTen NVARCHAR(100),
@@ -2341,7 +2335,7 @@ BEGIN
         FROM dbo.LICH_HEN lh
         JOIN dbo.TAI_KHOAN bn
             ON bn.MA_TAI_KHOAN = lh.MA_BENH_NHAN
-           AND bn.LA_BENH_NHAN = 1
+           AND bn.LOAI_TAI_KHOAN = N'Bệnh nhân'
         JOIN dbo.KHUNG_GIO_HEN kgh
             ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
         JOIN dbo.LICH_LAM_VIEC llv
