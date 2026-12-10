@@ -94,7 +94,18 @@ GO
 -- Cấu trúc typed-key vẫn được dùng cho các tham chiếu ngoài:
 --   (MA_TAI_KHOAN, LOAI_TAI_KHOAN)         -> patient/doctor/admin target
 --   (MA_TAI_KHOAN, LA_NGUOI_QUAN_LY='1')  -> manager target
---   (MA_TAI_KHOAN, LA_NGUOI_KIEM_DUYET='1')-> reviewer target
+--   (MA_TAI_KHOAN, LOAI_NGUOI_KIEM_DUYET)  -> reviewer-pointer target
+--     (FK tới (MA_TAI_KHOAN, LOAI_TAI_KHOAN) đảm bảo đích thuộc lớp
+--      'Quản trị viên'; vai trò người kiểm duyệt của đích — tức
+--      LA_NGUOI_KIEM_DUYET=1 trên dòng đích) do trigger ở btl2 kiểm tra.)
+-- LA_NGUOI_KIEM_DUYET là cờ VAI TRÒ thuần (chỉ có nghĩa trên dòng là quản trị
+-- viên): nó KHÔNG còn kiêm nhiệm vai trò khóa phân loại của con trỏ
+-- MA_NGUOI_KIEM_DUYET. Trước đây một dòng bị kiểm duyệt phải đặt
+-- LA_NGUOI_KIEM_DUYET=1 để thỏa FK con trỏ, nên quản trị viên chỉ-là-người-
+-- quản-lý (0) không tạo được và quản trị viên chỉ-là-người-quản-lý nhưng có
+-- người kiểm duyệt lại bị tính thành người kiểm duyệt. Nay: con trỏ kiểm
+-- duyệt dùng cột phân loại riêng LOAI_NGUOI_KIEM_DUYET; cờ vai trò chỉ nằm
+-- trên dòng quản trị viên (bệnh nhân/bác sĩ luôn NULL).
 -- CHECK dưới đây là row-local và được SQL Server thi hành ngay khi INSERT/UPDATE,
 -- kể cả với sa: không còn trạng thái "cha trần" trung gian.
 CREATE TABLE dbo.TAI_KHOAN (
@@ -111,7 +122,7 @@ CREATE TABLE dbo.TAI_KHOAN (
     NGAY_CAP_NHAT      DATETIME      NOT NULL DEFAULT GETDATE(),
     MA_NGUOI_KIEM_DUYET INT          NULL,
     LA_NGUOI_KIEM_DUYET BIT          NULL
-        CONSTRAINT CK_TK_LA_KIEM_DUYET CHECK (LA_NGUOI_KIEM_DUYET IS NULL OR LA_NGUOI_KIEM_DUYET = 1),
+        CONSTRAINT CK_TK_LA_KIEM_DUYET CHECK (LA_NGUOI_KIEM_DUYET IS NULL OR LA_NGUOI_KIEM_DUYET IN (0, 1)),
     LOAI_NGUOI_KIEM_DUYET NVARCHAR(30) NULL
         CONSTRAINT CK_TK_LOAI_KIEM_DUYET CHECK (LOAI_NGUOI_KIEM_DUYET IS NULL OR LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'),
     -- Thuộc tính riêng của BENH_NHAN
@@ -135,17 +146,18 @@ CREATE TABLE dbo.TAI_KHOAN (
     CONSTRAINT CK_TK_CAPNHAT CHECK (NGAY_CAP_NHAT >= NGAY_TAO),
     CONSTRAINT CK_TK_GIAM_SAT_KHAC_BAN_THAN CHECK (MA_BS_GIAM_SAT IS NULL OR MA_BS_GIAM_SAT <> MA_TAI_KHOAN),
     CONSTRAINT CK_TK_KIEM_DUYET_CAP CHECK (
-        (MA_NGUOI_KIEM_DUYET IS NULL AND LOAI_NGUOI_KIEM_DUYET IS NULL AND (LA_NGUOI_KIEM_DUYET IS NULL OR LOAI_TAI_KHOAN = N'Quản trị viên'))
-     OR (MA_NGUOI_KIEM_DUYET IS NOT NULL AND LA_NGUOI_KIEM_DUYET = 1 AND LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên')),
+        (MA_NGUOI_KIEM_DUYET IS NULL AND LOAI_NGUOI_KIEM_DUYET IS NULL)
+     OR (MA_NGUOI_KIEM_DUYET IS NOT NULL AND LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'
+         AND MA_NGUOI_KIEM_DUYET <> MA_TAI_KHOAN)),
     CONSTRAINT CK_TK_PHAN_LOAI CHECK (
         (LOAI_TAI_KHOAN = N'Bệnh nhân'
             AND NHOM_MAU IS NOT NULL
             AND HOC_VI IS NULL AND PHI_KHAM IS NULL AND MA_CHUYEN_KHOA IS NULL AND MA_BS_GIAM_SAT IS NULL
-            AND LA_NGUOI_QUAN_LY IS NULL AND (LA_NGUOI_KIEM_DUYET IS NULL OR LA_NGUOI_KIEM_DUYET = 1))
+            AND LA_NGUOI_QUAN_LY IS NULL AND LA_NGUOI_KIEM_DUYET IS NULL)
      OR (LOAI_TAI_KHOAN = N'Bác sĩ'
             AND PHI_KHAM IS NOT NULL AND MA_CHUYEN_KHOA IS NOT NULL
             AND NHOM_MAU IS NULL
-            AND LA_NGUOI_QUAN_LY IS NULL AND (LA_NGUOI_KIEM_DUYET IS NULL OR LA_NGUOI_KIEM_DUYET = 1))
+            AND LA_NGUOI_QUAN_LY IS NULL AND LA_NGUOI_KIEM_DUYET IS NULL)
      OR (LOAI_TAI_KHOAN = N'Quản trị viên'
             AND (LA_NGUOI_QUAN_LY = 1 OR LA_NGUOI_KIEM_DUYET = 1)
             AND NHOM_MAU IS NULL
@@ -195,10 +207,10 @@ GO
 ALTER TABLE dbo.TAI_KHOAN
     ADD CONSTRAINT FK_TK_GIAM_SAT FOREIGN KEY (MA_BS_GIAM_SAT) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN);
 GO
-ALTER TABLE dbo.TAI_KHOAN
-    ADD CONSTRAINT FK_TK_NGUOI_KIEM_DUYET FOREIGN KEY (MA_NGUOI_KIEM_DUYET, LA_NGUOI_KIEM_DUYET)
-        REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LA_NGUOI_KIEM_DUYET);
-GO
+-- Con trỏ người kiểm duyệt: FK hợp thành qua LOAI_NGUOI_KIEM_DUYET đảm bảo
+-- đích là quản trị viên; cờ vai trò LA_NGUOI_KIEM_DUYET=1 trên dòng đích do
+-- trigger trg_TAI_KHOAN_NguoiKiemDuyetHopLe (btl2) kiểm tra, vì cột vai trò
+-- không còn đồng thời là cột phân loại của con trỏ.
 ALTER TABLE dbo.TAI_KHOAN
     ADD CONSTRAINT FK_TK_NGUOI_KIEM_DUYET_LOAI FOREIGN KEY (MA_NGUOI_KIEM_DUYET, LOAI_NGUOI_KIEM_DUYET)
         REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN);
@@ -289,7 +301,11 @@ CREATE TABLE KHUNG_GIO_HEN (
     CONSTRAINT FK_KGH_LLV FOREIGN KEY (MA_LICH_LAM_VIEC) REFERENCES LICH_LAM_VIEC(MA_LICH_LAM_VIEC)
 );
 
--- Bảng 15: LỊCH_HẸN (FK #17 đặt lịch, #18 chọn khung giờ - UNIQUE 1:1; bác sĩ suy ra từ khung giờ)
+-- Bảng 15: LỊCH_HẸN (FK #17 đặt lịch, #18 chọn khung giờ; bác sĩ suy ra từ khung giờ)
+-- 1 khung giờ tối đa 1 lịch hẹn CÒN HIỆU LỰC: thi hành bằng filtered unique
+-- index bên dưới, KHÔNG phải UNIQUE cứng trên MA_KHUNG_GIO_HEN — UNIQUE cứng
+-- sẽ giữ cả dòng đã hủy (xóa mềm) nên khung giờ đã hủy không bao giờ đặt lại
+-- được, trái với VIEW tính trạng thái khung giờ (Trống khi chỉ còn lịch đã hủy).
 CREATE TABLE LICH_HEN (
     MA_LICH_HEN      INT IDENTITY(1,1) PRIMARY KEY,
     NGAY_DAT         DATETIME      NOT NULL DEFAULT GETDATE(),
@@ -300,12 +316,20 @@ CREATE TABLE LICH_HEN (
     MA_BENH_NHAN     INT           NOT NULL,
     MA_KHUNG_GIO_HEN INT           NOT NULL,
     CONSTRAINT CK_LH_NGAYCAPNHAT CHECK (NGAY_CAP_NHAT >= NGAY_DAT),
-    CONSTRAINT UQ_LH_KHUNG_GIO UNIQUE (MA_KHUNG_GIO_HEN),
     LOAI_BENH_NHAN   NVARCHAR(30)   NOT NULL
         CONSTRAINT CK_LH_LOAI_BN CHECK (LOAI_BENH_NHAN = N'Bệnh nhân'),
     CONSTRAINT FK_LH_BENH_NHAN     FOREIGN KEY (MA_BENH_NHAN, LOAI_BENH_NHAN) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN),
     CONSTRAINT FK_LH_KHUNG_GIO_HEN FOREIGN KEY (MA_KHUNG_GIO_HEN) REFERENCES KHUNG_GIO_HEN(MA_KHUNG_GIO_HEN)
 );
+GO
+-- Tối đa một lịch hẹn còn hiệu lực (TRANG_THAI <> 'Đã hủy') trên mỗi khung giờ;
+-- dòng đã hủy không bị khóa và khung giờ được đặt lại. Cần QUOTED_IDENTIFIER/
+-- ANSI_NULLS ON (đã SET ở đầu file) và là index race-proof kể cả khi hai
+-- phiên đặt cùng lúc (trigger ở btl2 kiểm tra cùng quy tắc ở tầng nghiệp vụ).
+CREATE UNIQUE INDEX UX_LH_KHUNG_GIO_HIEN_HUU
+    ON dbo.LICH_HEN (MA_KHUNG_GIO_HEN)
+    WHERE TRANG_THAI <> N'Đã hủy';
+GO
 
 -- Bảng 16: ĐÁNH_GIÁ (FK #19 - UNIQUE 1:1 với LỊCH_HẸN; người đánh giá/bác sĩ suy ra qua LỊCH_HẸN)
 CREATE TABLE DANH_GIA (
@@ -401,9 +425,14 @@ GO
 -- ============================================================================
 
 -- 4.1. TAI_KHOAN (STI) — nạp theo thứ tự giải quyết vòng FK:
---      bệnh nhân (1..5) -> quản trị viên (ép id 11 bằng IDENTITY_INSERT)
---      -> CHUYEN_KHOA (manager=11) -> bác sĩ (6..10, cần chuyên khoa).
---      IDENTITY_INSERT chỉ dùng tạm trong script nạp này rồi tắt ngay.
+--      bệnh nhân (1..5) -> quản trị viên kiêm nhiệm (ép id 11 bằng IDENTITY_INSERT)
+--      -> CHUYEN_KHOA (manager=11) -> bác sĩ (ép id 6..10 bằng IDENTITY_INSERT)
+--      -> RESEED,11 -> hai quản trị viên đơn vai trò (id tự sinh 12, 13)
+--      -> RESEED,13 (tài khoản mới đầu tiên sau seed phải là 14, không va chạm).
+--      KHÔNG reseed xuống 5 như cách cũ: sau khi ép id 11 rồi reseed 5, identity
+--      dừng ở 10 và lần tạo tài khoản đầu tiên sau seed sẽ va chạm PK với 11.
+--      IDENTITY_INSERT tường minh cho 6..10/11 giữ đúng các id mẫu mà mọi bảng
+--      tham chiếu bên dưới dùng, và thứ tự seed của identity luôn = MAX(id).
 INSERT INTO dbo.TAI_KHOAN
   (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
 VALUES
@@ -430,23 +459,46 @@ INSERT INTO dbo.CHUYEN_KHOA (TEN_CHUYEN_KHOA, GIA_THAM_CHIEU, MA_NGUOI_QUAN_LY, 
 (N'Da liễu',       250000, 11, 1),
 (N'Tai Mũi Họng',  300000, 11, 1);
 
--- Bác sĩ (ids 6..10; identity tiếp tục sau 11 nên id sẽ là 12..16 trừ khi reseed.
--- Để giữ đúng id mẫu 6..10 như các bảng tham chiếu, reseed tường minh:)
-DBCC CHECKIDENT ('dbo.TAI_KHOAN', RESEED, 5);
+-- Bác sĩ: ép id 6..10 bằng IDENTITY_INSERT (xem ghi chú 4.1). Bác sĩ 6 thuộc
+-- chuyên khoa 1 (Nội tổng quát, giá tham chiếu 200000 = PHI_KHAM của bác sĩ) —
+-- trước đây bác sĩ 6 ghi chuyên khoa 3 trong khi phí vẫn 200000, khiến chuyên
+-- khoa 1 không có bác sĩ nào và phí lệch giá tham chiếu. Mỗi chuyên khoa nay
+-- có đúng một bác sĩ với PHI_KHAM khớp GIA_THAM_CHIEU.
+SET IDENTITY_INSERT dbo.TAI_KHOAN ON;
 INSERT INTO dbo.TAI_KHOAN
-  (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+  (MA_TAI_KHOAN, TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
    HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT)
 VALUES
-  (N'bs_minhvo', N'hash_pw_06', N'Bác sĩ', N'Võ Hoàng Minh', N'Nam', N'22 Hai Bà Trưng, Quận 1, TP.HCM', N'Thạc sĩ, Bác sĩ', 200000, 3, NULL),
-  (N'bs_lanhuynh', N'hash_pw_07', N'Bác sĩ', N'Huỳnh Ngọc Lan', N'Nữ', N'9 Pasteur, Quận 3, TP.HCM', N'Tiến sĩ, Bác sĩ', 350000, 2, NULL),
-  (N'bs_hungdo', N'hash_pw_08', N'Bác sĩ', N'Đỗ Mạnh Hùng', N'Nam', N'180 Trần Hưng Đạo, Quận 5, TP.HCM', N'Bác sĩ CKI', 250000, 3, NULL),
-  (N'bs_thaochu', N'hash_pw_09', N'Bác sĩ', N'Chu Thị Thảo', N'Nữ', N'72 Hoàng Diệu 2, Thủ Đức, TP.HCM', N'Bác sĩ', 250000, 4, NULL),
-  (N'bs_khoabui', N'hash_pw_10', N'Bác sĩ', N'Bùi Anh Khoa', N'Nam', N'250 Cộng Hòa, Tân Bình, TP.HCM', N'Bác sĩ CKII', 300000, 5, 6);
+  (6,  N'bs_minhvo',   N'hash_pw_06', N'Bác sĩ', N'Võ Hoàng Minh',  N'Nam', N'22 Hai Bà Trưng, Quận 1, TP.HCM',       N'Thạc sĩ, Bác sĩ', 200000, 1, NULL),
+  (7,  N'bs_lanhuynh', N'hash_pw_07', N'Bác sĩ', N'Huỳnh Ngọc Lan', N'Nữ',  N'9 Pasteur, Quận 3, TP.HCM',              N'Tiến sĩ, Bác sĩ', 350000, 2, NULL),
+  (8,  N'bs_hungdo',   N'hash_pw_08', N'Bác sĩ', N'Đỗ Mạnh Hùng',   N'Nam', N'180 Trần Hưng Đạo, Quận 5, TP.HCM',     N'Bác sĩ CKI',      250000, 3, NULL),
+  (9,  N'bs_thaochu',  N'hash_pw_09', N'Bác sĩ', N'Chu Thị Thảo',   N'Nữ',  N'72 Hoàng Diệu 2, Thủ Đức, TP.HCM',       N'Bác sĩ',          250000, 4, NULL),
+  (10, N'bs_khoabui',  N'hash_pw_10', N'Bác sĩ', N'Bùi Anh Khoa',   N'Nam', N'250 Cộng Hòa, Tân Bình, TP.HCM',        N'Bác sĩ CKII',     300000, 5, 6);
+SET IDENTITY_INSERT dbo.TAI_KHOAN OFF;
 GO
 
--- Người kiểm duyệt của mọi tài khoản (trừ chính admin) = 11.
+-- Hai quản trị viên đơn vai trò: chỉ-quản-lý (LA_NGUOI_QUAN_LY=1,
+-- LA_NGUOI_KIEM_DUYET=0) và chỉ-kiểm-duyệt (0, 1). Trước đây hệ thống chỉ có
+-- một quản trị viên kiêm cả hai vai trò (11) nên không có dòng mẫu nào cho
+-- hai trường hợp đơn vai trò. Reseed về 11 (MAX hiện tại) trước khi nạp để
+-- hai id tự sinh tiếp theo đúng là 12, 13.
+DBCC CHECKIDENT ('dbo.TAI_KHOAN', RESEED, 11);
+INSERT INTO dbo.TAI_KHOAN
+  (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+   LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET)
+VALUES
+  (N'admin_quanly',     N'hash_pw_12', N'Quản trị viên', N'Quản trị viên quản lý',     N'Khác', N'102 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 1, 0),
+  (N'admin_kiemduyet',  N'hash_pw_13', N'Quản trị viên', N'Quản trị viên kiểm duyệt',  N'Khác', N'104 Nguyễn Thị Minh Khai, Quận 1, TP.HCM', 0, 1);
+-- Đồng bộ identity với MAX(id)=13: tài khoản mới đầu tiên sau seed nhận 14.
+DBCC CHECKIDENT ('dbo.TAI_KHOAN', RESEED, 13);
+GO
+
+-- Người kiểm duyệt của mọi tài khoản thường (trừ các quản trị viên) = 11.
+-- Chỉ đặt con trỏ + cột phân loại của con trỏ; cờ vai trò LA_NGUOI_KIEM_DUYET
+-- của dòng được kiểm duyệt giữ nguyên (NULL với bệnh nhân/bác sĩ) — xem ghi
+-- chú ở bảng TAI_KHOAN.
 UPDATE dbo.TAI_KHOAN
-SET MA_NGUOI_KIEM_DUYET = 11, LA_NGUOI_KIEM_DUYET = 1, LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'
+SET MA_NGUOI_KIEM_DUYET = 11, LOAI_NGUOI_KIEM_DUYET = N'Quản trị viên'
 WHERE MA_TAI_KHOAN IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
 GO
 
@@ -455,14 +507,23 @@ INSERT INTO dbo.SDT_TAI_KHOAN (MA_TAI_KHOAN, SO_DIEN_THOAI) VALUES
 (1, '0901111001'), (1, '0981111001'),
 (2, '0902222002'),
 (3, '0903333003'),
+(4, '0904444004'),
+(5, '0905555005'),
 (6, '0916666006'),
 (7, '0917777007'),
-(11, '0999999999');
+(8, '0918888008'),
+(9, '0919999009'),
+(10, '0910101010'),
+(11, '0999999999'),
+(12, '0991212121'),
+(13, '0991313131');
 
 INSERT INTO dbo.NHAT_KY_DANG_NHAP (THOI_DIEM_DANG_NHAP, THOI_DIEM_DANG_XUAT, MA_TAI_KHOAN) VALUES
 ('2026-12-01 08:00:00', '2026-12-01 08:20:00', 1),
 ('2026-12-01 09:05:00', '2026-12-01 09:15:00', 2),
-('2026-12-09 07:50:00', NULL,                  10);
+('2026-12-09 07:50:00', NULL,                  10),
+('2026-12-09 08:05:00', '2026-12-09 08:30:00', 12),
+('2026-12-09 08:40:00', '2026-12-09 09:00:00', 13);
 
 -- 4.4. DỊ ỨNG BỆNH NHÂN (FK hợp thành tới (id, 'Bệnh nhân'))
 INSERT INTO dbo.DI_UNG_BENH_NHAN (MA_BENH_NHAN, LOAI_TAI_KHOAN, DI_UNG) VALUES
@@ -489,7 +550,39 @@ INSERT INTO dbo.KHUNG_GIO_HEN (NGAY, GIO, MA_LICH_LAM_VIEC) VALUES
 ('2026-12-03', '14:00:00', 3),  -- ID 4 (đã đặt)
 ('2026-12-04', '09:30:00', 4),  -- ID 5 (đã đặt)
 ('2026-12-09', '08:00:00', 5),  -- ID 6 (đã đặt)
-('2026-12-09', '08:30:00', 5);  -- ID 7 (còn trống)
+('2026-12-09', '08:30:00', 5);  -- ID 7 (có lịch đã hủy ID 7 ở mục 4.7b)
+
+-- 4.6b. KHUNG_GIỜ TƯƠNG LAI ĐẶT ĐƯỢC (sinh động theo ngày chạy script).
+--      Các khung giờ cố định ở trên nằm trong quá khứ so với ngày chạy bất kỳ
+--      sau 09/12/2026 nên không đặt lịch mới được nữa (sp_LichHen_KiemTraKhungGio
+--      chặn khung giờ đã qua). Sinh cho mỗi LICH_LAM_VIEC: ngày khớp thứ của ca
+--      trong 2 tuần tới (lần xuất hiện kế tiếp + tuần sau), mỗi ngày 2 mốc
+--      (giờ bắt đầu ca và +30 phút). Mọi mốc đều nằm trong [GIO_BAT_DAU,
+--      GIO_KET_THUC) của ca chứa nó; NOT EXISTS chống trùng với khung cố định
+--      nếu ngày chạy trùng các ngày mẫu. Lần chạy lại (reset ở mục 1) tái tạo
+--      đúng tập này theo ngày chạy mới.
+DECLARE @HomNay DATE = CAST(GETDATE() AS DATE);
+DECLARE @ThuHomNay INT = dbo.fn_ThuTrongTuan(CAST(GETDATE() AS DATE));
+INSERT INTO dbo.KHUNG_GIO_HEN (NGAY, GIO, MA_LICH_LAM_VIEC)
+SELECT f.NGAY, f.GIO, f.MA_LICH_LAM_VIEC
+FROM (
+    SELECT l.MA_LICH_LAM_VIEC,
+           DATEADD(DAY,
+               CASE WHEN (CAST(l.THU_TRONG_TUAN AS INT) - @ThuHomNay + 7) % 7 = 0
+                    THEN 7 ELSE (CAST(l.THU_TRONG_TUAN AS INT) - @ThuHomNay + 7) % 7 END
+               + w.TuanLech, @HomNay) AS NGAY,
+           CAST(DATEADD(MINUTE, m.Phut, CAST(l.GIO_BAT_DAU AS DATETIME)) AS TIME) AS GIO,
+           l.GIO_KET_THUC
+    FROM dbo.LICH_LAM_VIEC l
+    CROSS JOIN (VALUES (0), (7)) AS w (TuanLech)
+    CROSS JOIN (VALUES (0), (30)) AS m (Phut)
+) f
+WHERE f.GIO < f.GIO_KET_THUC
+  AND NOT EXISTS (SELECT 1 FROM dbo.KHUNG_GIO_HEN k
+                  WHERE k.MA_LICH_LAM_VIEC = f.MA_LICH_LAM_VIEC
+                    AND k.NGAY = f.NGAY AND k.GIO = f.GIO)
+ORDER BY f.MA_LICH_LAM_VIEC, f.NGAY, f.GIO;
+GO
 
 -- 4.7. LỊCH_HẸN (IDs: 1..6)
 INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
@@ -499,6 +592,13 @@ INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, 
 (5, N'Bệnh nhân', 4, '2026-12-01 08:45:00', N'Trẻ ho có đờm, sổ mũi 3 ngày',          N'Hoàn thành',    '2026-12-03 14:25:00'),
 (3, N'Bệnh nhân', 5, '2026-12-02 16:10:00', N'Nổi mẩn đỏ ngứa ở hai cánh tay',        N'Hoàn thành',    '2026-12-04 09:50:00'),
 (1, N'Bệnh nhân', 6, '2026-12-06 11:00:00', N'Đau rát họng, nghẹt mũi khi trời lạnh', N'Đã xác nhận',   '2026-12-06 11:00:00');
+
+-- 4.7b. Một lịch hẹn ĐÃ HỦY (ID 7) trên khung giờ 7: dòng vẫn nằm trong bảng
+--      (xóa mềm) nhưng khung giờ ở trạng thái Trống và đặt lại được — đây là
+--      trường hợp filtered unique index ở mục 2 cho phép, còn UNIQUE cứng cũ
+--      sẽ chặn vĩnh viễn việc đặt lại khung giờ này.
+INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT) VALUES
+(2, N'Bệnh nhân', 7, '2026-12-07 10:15:00', N'Đau bụng dưới âm ỉ, cần khám lại', N'Đã hủy', '2026-12-08 09:00:00');
 
 -- 4.8. ĐÁNH_GIÁ (IDs: 1..5) + LỊCH_SỬ_Y_TẾ (IDs: 1..5)
 INSERT INTO DANH_GIA (MA_LICH_HEN, SO_SAO, NHAN_XET) VALUES
