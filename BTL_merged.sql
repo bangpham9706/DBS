@@ -336,7 +336,6 @@ CREATE TABLE LICH_LAM_VIEC (
     LOAI_TAI_KHOAN   NVARCHAR(30)   NOT NULL
         CONSTRAINT CK_LLV_LOAI CHECK (LOAI_TAI_KHOAN = N'Bác sĩ'),
     CONSTRAINT CK_LLV_THOIGIAN CHECK (GIO_KET_THUC > GIO_BAT_DAU),
-    CONSTRAINT UQ_LLV_ID_LOAI UNIQUE (MA_LICH_LAM_VIEC, LOAI_TAI_KHOAN),
     CONSTRAINT FK_LLV_BAC_SI FOREIGN KEY (MA_BAC_SI, LOAI_TAI_KHOAN) REFERENCES dbo.TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN)
 );
 
@@ -1316,55 +1315,6 @@ GO
 --     cho bác sĩ) thì CHECK của TAI_KHOAN chặn toàn bộ INSERT — không còn
 --     trạng thái trung gian cha-trần/con-thiếu để phải rollback hai bước.
 
-CREATE OR ALTER PROCEDURE sp_TaiKhoan_TaoBenhNhan
-    @TenDangNhap       VARCHAR(50),
-    @MatKhau           VARCHAR(255),
-    @HoTen             NVARCHAR(100),
-    @GioiTinh          NVARCHAR(10),
-    @DiaChiLienHe      NVARCHAR(255),
-    @NhomMau           VARCHAR(5) = NULL,
-    @MaTaiKhoanMoi     INT = NULL OUTPUT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT ON;
-    INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
-    VALUES
-        (@TenDangNhap, @MatKhau, N'Bệnh nhân', @HoTen, @GioiTinh, @DiaChiLienHe, @NhomMau);
-    SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
-END
-GO
-
-CREATE OR ALTER PROCEDURE sp_TaiKhoan_TaoBacSi
-    @TenDangNhap       VARCHAR(50),
-    @MatKhau           VARCHAR(255),
-    @HoTen             NVARCHAR(100),
-    @GioiTinh          NVARCHAR(10),
-    @DiaChiLienHe      NVARCHAR(255),
-    @HocVi             NVARCHAR(50) = NULL,
-    @PhiKham           DECIMAL(12, 2) = NULL,
-    @MaChuyenKhoa      INT = NULL,
-    @MaBsGiamSat       INT = NULL,
-    @MaTaiKhoanMoi     INT = NULL OUTPUT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SET XACT_ABORT ON;
-    INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
-         HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT)
-    VALUES
-        (@TenDangNhap, @MatKhau, N'Bác sĩ', @HoTen, @GioiTinh, @DiaChiLienHe,
-         @HocVi, @PhiKham, @MaChuyenKhoa, @MaBsGiamSat);
-    SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
-END
-GO
-
--- Quản trị viên đơn vai trò dùng cờ 0 tường minh cho vai trò còn lại
--- (chỉ-quản-lý: 1/0; chỉ-kiểm-duyệt: 0/1) — hợp lệ vì CK_TK_LA_KIEM_DUYET nay
--- cho phép 0 và CK_TK_PHAN_LOAI chỉ đòi ít nhất một vai trò bằng 1. Trước đây
--- thủ tục này ném lỗi CHECK cho trường hợp chỉ-quản-lý (1/0).
 CREATE OR ALTER PROCEDURE sp_TaiKhoan_TaoQuanTriVien
     @TenDangNhap       VARCHAR(50),
     @MatKhau           VARCHAR(255),
