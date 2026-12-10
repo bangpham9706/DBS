@@ -79,8 +79,6 @@ DROP PROCEDURE IF EXISTS sp_LichHen_Xoa;
 DROP PROCEDURE IF EXISTS sp_LichHen_KiemTraKhungGio;
 DROP PROCEDURE IF EXISTS sp_LichHen_TimKiemNangCao;
 DROP PROCEDURE IF EXISTS sp_ThongKe_Dashboard;
-DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBenhNhan;
-DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBacSi;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoQuanTriVien;
 DROP FUNCTION IF EXISTS dbo.fn_TongTienThuocTheoLichSuYTe;
 DROP FUNCTION IF EXISTS dbo.fn_LichHenCuaBacSi;
@@ -88,12 +86,8 @@ DROP FUNCTION IF EXISTS dbo.fn_LichHenCuaBacSi;
 -- KHUNG_GIO_HEN/LICH_LAM_VIEC và sp_LichHen_KiemTraKhungGio còn phụ thuộc
 -- nó. Nó được xóa sau khi bảng (trigger xóa theo bảng) ở khối DROP TABLE.
 -- Vòng FK TAI_KHOAN <-> NGUOI_KIEM_DUYET phải cắt trước khi DROP bảng.
-IF OBJECT_ID(N'dbo.FK_TK_NGUOI_KIEM_DUYET', N'F') IS NOT NULL
-    ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT FK_TK_NGUOI_KIEM_DUYET;
 IF OBJECT_ID(N'dbo.FK_TK_NGUOI_KIEM_DUYET_LOAI', N'F') IS NOT NULL
     ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT FK_TK_NGUOI_KIEM_DUYET_LOAI;
-IF OBJECT_ID(N'dbo.FK_TK_NGUOI_KIEM_DUYET_QTV', N'F') IS NOT NULL
-    ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT FK_TK_NGUOI_KIEM_DUYET_QTV;
 IF OBJECT_ID(N'dbo.CK_TK_KIEM_DUYET_CAP', N'C') IS NOT NULL
     ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT CK_TK_KIEM_DUYET_CAP;
 IF OBJECT_ID(N'dbo.FK_TK_CHUYEN_KHOA', N'F') IS NOT NULL
@@ -204,7 +198,7 @@ CREATE TABLE dbo.TAI_KHOAN (
             AND HOC_VI IS NULL AND PHI_KHAM IS NULL AND MA_CHUYEN_KHOA IS NULL AND MA_BS_GIAM_SAT IS NULL
             AND LA_NGUOI_QUAN_LY = 0 AND LA_NGUOI_KIEM_DUYET = 0)
      OR (LOAI_TAI_KHOAN = N'Bác sĩ'
-            AND PHI_KHAM IS NOT NULL AND MA_CHUYEN_KHOA IS NOT NULL
+            AND HOC_VI IS NOT NULL AND PHI_KHAM IS NOT NULL AND MA_CHUYEN_KHOA IS NOT NULL
             AND NHOM_MAU IS NULL
             AND LA_NGUOI_QUAN_LY = 0 AND LA_NGUOI_KIEM_DUYET = 0)
      OR (LOAI_TAI_KHOAN = N'Quản trị viên'
@@ -305,7 +299,7 @@ CREATE TABLE NHAT_KY_DANG_NHAP (
 -- Bảng 11: THUỐC
 CREATE TABLE THUOC (
     MA_THUOC          INT IDENTITY(1,1) PRIMARY KEY,
-    TEN_THUOC         NVARCHAR(150)   NOT NULL UNIQUE,
+    TEN_THUOC         NVARCHAR(150)   NOT NULL,
     DON_VI_TINH       NVARCHAR(30)    NOT NULL,
     DON_GIA           DECIMAL(12, 2)  NOT NULL
         CONSTRAINT CK_THUOC_DONGIA CHECK (DON_GIA > 0),
@@ -945,6 +939,7 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     DECLARE @TTHienTai NVARCHAR(30), @MaBenhNhan INT, @MaKhungCu INT, @MaBacSiMoi INT,
+            @NgayKham DATE, @GioKham TIME,
             @Now DATETIME = GETDATE(), @Msg NVARCHAR(400);
 
     BEGIN TRY
@@ -992,6 +987,22 @@ BEGIN
                 IF @TrangThaiMoi = N'Hoàn thành'
                     THROW 50028, N'Không được đổi khung giờ khi đánh dấu lịch hẹn Hoàn thành.', 1;
                 EXEC sp_LichHen_KiemTraKhungGio @MaBenhNhan, @MaKhungGioHenMoi, @MaLichHen, @MaBacSiMoi OUTPUT;
+            END
+
+            -- Không hoàn thành lịch hẹn có khung giờ vẫn còn trong tương lai:
+            -- chỉ hoàn thành được khi thời điểm khám đã tới (hoặc đã qua).
+            IF @TrangThaiMoi = N'Hoàn thành' AND @TTHienTai <> N'Hoàn thành'
+            BEGIN
+                SELECT @NgayKham = k.NGAY, @GioKham = k.GIO
+                FROM KHUNG_GIO_HEN k
+                WHERE k.MA_KHUNG_GIO_HEN = CASE WHEN @MaBacSiMoi IS NOT NULL THEN @MaKhungGioHenMoi ELSE @MaKhungCu END;
+                IF CAST(@NgayKham AS DATETIME) + CAST(@GioKham AS DATETIME) > GETDATE()
+                BEGIN
+                    SET @Msg = CONCAT(N'Không thể đánh dấu Hoàn thành lịch hẹn mã ', @MaLichHen,
+                                      N' khi khung giờ hẹn ', CONVERT(CHAR(10), @NgayKham, 103),
+                                      N' lúc ', CONVERT(CHAR(5), @GioKham, 108), N' vẫn còn trong tương lai.');
+                    THROW 50067, @Msg, 1;
+                END
             END
 
             UPDATE LICH_HEN
@@ -1088,7 +1099,7 @@ BEGIN
     FROM inserted i
     LEFT JOIN deleted d ON d.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE d.MA_LICH_HEN IS NULL AND i.TRANG_THAI <> N'Chờ xác nhận';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51012, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51012, @Msg, 1; END
 
     -- (c) Khung giờ phải thuộc lịch làm việc: đúng thứ trong tuần và trong giờ làm việc
     SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn ', i.MA_LICH_HEN,
@@ -1099,18 +1110,27 @@ BEGIN
     WHERE dbo.fn_ThuTrongTuan(k.NGAY) <> l.THU_TRONG_TUAN
        OR k.GIO < l.GIO_BAT_DAU
        OR k.GIO >= l.GIO_KET_THUC;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51001, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51001, @Msg, 1; END
 
     -- Một khung giờ chỉ có tối đa 1 lịch hẹn còn hiệu lực (thay thế UNIQUE cứng,
-    -- vì dòng đã hủy vẫn nằm trong bảng khi xóa mềm). Kiểm tra set-based:
-    SELECT TOP (1) @Msg = CONCAT(N'Khung giờ hẹn ', i.MA_KHUNG_GIO_HEN,
-                                 N': đã có lịch hẹn còn hiệu lực khác đang giữ khung giờ này.')
+    -- vì dòng đã hủy vẫn nằm trong bảng khi xóa mềm): thi hành bởi filtered
+    -- unique index UX_LH_KHUNG_GIO_HIEN_HUU; vi phạm index (2601) xảy ra trước
+    -- AFTER trigger nên không kiểm tra lại tại đây.
+
+    -- (b0) INSERT trực tiếp không được đặt vào khung giờ đã qua: thời điểm
+    --      khám (NGAY + GIO) phải không sớm hơn hiện tại. Chỉ áp dụng cho
+    --      dòng INSERT (không có dòng tương ứng trong deleted) — UPDATE
+    --      sang một khung giờ đã qua không bị chặn bởi kiểm tra này.
+    SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn ', i.MA_LICH_HEN,
+                                 N': khung giờ hẹn (', CONVERT(CHAR(10), k.NGAY, 103),
+                                 N' lúc ', CONVERT(CHAR(5), k.GIO, 108),
+                                 N') đã qua, không thể đặt lịch trong quá khứ.')
     FROM inserted i
-    JOIN LICH_HEN h ON h.MA_KHUNG_GIO_HEN = i.MA_KHUNG_GIO_HEN
-                   AND h.MA_LICH_HEN <> i.MA_LICH_HEN
-                   AND h.TRANG_THAI <> N'Đã hủy'
-    WHERE i.TRANG_THAI <> N'Đã hủy';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51002, @Msg, 1; END
+    JOIN KHUNG_GIO_HEN k ON k.MA_KHUNG_GIO_HEN = i.MA_KHUNG_GIO_HEN
+    LEFT JOIN deleted d ON d.MA_LICH_HEN = i.MA_LICH_HEN
+    WHERE d.MA_LICH_HEN IS NULL
+      AND CAST(k.NGAY AS DATETIME) + CAST(k.GIO AS DATETIME) < GETDATE();
+    IF @Msg IS NOT NULL BEGIN THROW 51013, @Msg, 1; END
 
     -- (d) Chuyển trạng thái + bất biến của lịch đã chốt (chỉ có khi UPDATE)
     SELECT TOP (1) @Msg = CONCAT(N'Không thể chuyển trạng thái lịch hẹn ', i.MA_LICH_HEN, N' từ "', d.TRANG_THAI,
@@ -1119,7 +1139,7 @@ BEGIN
     WHERE i.TRANG_THAI <> d.TRANG_THAI
       AND NOT ( (d.TRANG_THAI = N'Chờ xác nhận' AND i.TRANG_THAI IN (N'Đã xác nhận', N'Đã hủy'))
              OR (d.TRANG_THAI = N'Đã xác nhận'  AND i.TRANG_THAI IN (N'Hoàn thành', N'Đã hủy')) );
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51003, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51003, @Msg, 1; END
 
     SELECT TOP (1) @Msg = CONCAT(N'Lịch hẹn ', i.MA_LICH_HEN, N' đã ở trạng thái "', d.TRANG_THAI,
                                  N'", không được đổi bệnh nhân, khung giờ, triệu chứng hoặc ngày đặt.')
@@ -1131,7 +1151,7 @@ BEGIN
            OR (i.TRIEU_CHUNG IS NOT NULL AND d.TRIEU_CHUNG IS NULL)
            OR i.TRIEU_CHUNG <> d.TRIEU_CHUNG
            OR i.NGAY_DAT <> d.NGAY_DAT);
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51004, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51004, @Msg, 1; END
 
     -- Tập các dòng "mới đặt / đổi khung giờ / đổi bệnh nhân / chỉ đổi ngày đặt"
     -- còn hiệu lực => kiểm tra (a)(b). Chỉ đổi NGAY_DAT cũng phải vào tập này,
@@ -1155,7 +1175,7 @@ BEGIN
                                  N') phải lớn hơn hoặc bằng thời điểm đặt lịch.')
     FROM @Moi
     WHERE CAST(Ngay AS DATETIME) + CAST(Gio AS DATETIME) < NgayDat;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51005, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51005, @Msg, 1; END
 
     -- Khóa dòng bệnh nhân của các lịch trong @Moi (UPDLOCK + HOLDLOCK) trước
     -- kiểm tra (a): hai phiên đặt lịch cùng bệnh nhân được tuần tự hóa theo
@@ -1175,7 +1195,7 @@ BEGIN
                  WHERE h.MA_BENH_NHAN = m.MA_BENH_NHAN AND h.TRANG_THAI <> N'Đã hủy'
                    AND k2.NGAY = m.Ngay) c
     WHERE c.SoLich > 3;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51006, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51006, @Msg, 1; END
 
     -- (a2) Không có hai lịch trùng cùng ngày và cùng giờ bắt đầu (khung giờ
 --          chỉ có giờ bắt đầu theo đặc tả; không có thời lượng quy ước)
@@ -1185,7 +1205,7 @@ BEGIN
     JOIN LICH_HEN h ON h.MA_BENH_NHAN = m.MA_BENH_NHAN AND h.MA_LICH_HEN <> m.MA_LICH_HEN AND h.TRANG_THAI <> N'Đã hủy'
     JOIN KHUNG_GIO_HEN k2 ON k2.MA_KHUNG_GIO_HEN = h.MA_KHUNG_GIO_HEN
     WHERE k2.NGAY = m.Ngay AND k2.GIO = m.Gio;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51007, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51007, @Msg, 1; END
 END
 GO
 
@@ -1207,7 +1227,7 @@ BEGIN
     JOIN deleted d ON d.MA_KHUNG_GIO_HEN = i.MA_KHUNG_GIO_HEN
     JOIN LICH_HEN h ON h.MA_KHUNG_GIO_HEN = i.MA_KHUNG_GIO_HEN AND h.TRANG_THAI <> N'Đã hủy'
     WHERE i.NGAY <> d.NGAY OR i.GIO <> d.GIO OR i.MA_LICH_LAM_VIEC <> d.MA_LICH_LAM_VIEC;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51008, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51008, @Msg, 1; END
 END
 GO
 
@@ -1236,7 +1256,7 @@ BEGIN
     WHERE dbo.fn_ThuTrongTuan(i.NGAY) <> l.THU_TRONG_TUAN
        OR i.GIO < l.GIO_BAT_DAU
        OR i.GIO >= l.GIO_KET_THUC;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51009, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51009, @Msg, 1; END
 END
 GO
 
@@ -1310,10 +1330,10 @@ GO
 -- LA_NGUOI_KIEM_DUYET chỉ là thuộc tính loại cấp 2 trên dòng quản trị viên, không
 -- làm khóa phân loại của con trỏ kiểm duyệt (xem ghi chú ở BTL.sql mục 2 và mục 9).
 
--- 5.2 Thủ tục tạo tài khoản (một INSERT duy nhất vào TAI_KHOAN; vẫn giữ chữ ký
---     cũ để mã gọi không đổi). Nếu dữ liệu con không hợp lệ (vd PHI_KHAM NULL
---     cho bác sĩ) thì CHECK của TAI_KHOAN chặn toàn bộ INSERT — không còn
---     trạng thái trung gian cha-trần/con-thiếu để phải rollback hai bước.
+-- 5.2 Thủ tục tạo quản trị viên (một INSERT duy nhất vào TAI_KHOAN). Nếu dữ
+--     liệu không hợp lệ (vd cả hai cờ vai trò đều 0) thì CHECK của TAI_KHOAN
+--     chặn toàn bộ INSERT — không còn trạng thái trung gian cha-trần/con-thiếu
+--     để phải rollback hai bước.
 
 CREATE OR ALTER PROCEDURE sp_TaiKhoan_TaoQuanTriVien
     @TenDangNhap       VARCHAR(50),
@@ -1341,7 +1361,7 @@ BEGIN
 END
 GO
 
--- Tài khoản ứng dụng không INSERT trực tiếp; gọi các thủ tục trên.
+-- Tài khoản ứng dụng không INSERT trực tiếp; gọi thủ tục trên.
 -- (sa/sysadmin luôn bypass quyền — tính toàn vẹn ở đây dựa vào CHECK/FK của
 -- TAI_KHOAN chứ không dựa vào REVOKE.)
 IF OBJECT_ID(N'dbo.TAI_KHOAN', N'U') IS NOT NULL
@@ -1372,11 +1392,11 @@ BEGIN
                                  N' từ lịch hẹn mã ', d.MA_LICH_HEN, N' sang lịch hẹn mã ', i.MA_LICH_HEN, N' sau khi đã tạo.')
     FROM inserted i JOIN deleted d ON d.MA_DANH_GIA = i.MA_DANH_GIA
     WHERE i.MA_LICH_HEN <> d.MA_LICH_HEN;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52016, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52016, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được tạo đánh giá (lịch hẹn mã ', i.MA_LICH_HEN, N').')
     FROM inserted i JOIN LICH_HEN lh ON lh.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52011, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52011, @Msg, 1; END
 END
 GO
 
@@ -1391,11 +1411,11 @@ BEGIN
                                  N' từ lịch hẹn mã ', d.MA_LICH_HEN, N' sang lịch hẹn mã ', i.MA_LICH_HEN, N' sau khi đã tạo.')
     FROM inserted i JOIN deleted d ON d.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
     WHERE i.MA_LICH_HEN <> d.MA_LICH_HEN;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52015, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52015, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được tạo lịch sử y tế (lịch hẹn mã ', i.MA_LICH_HEN, N').')
     FROM inserted i JOIN LICH_HEN lh ON lh.MA_LICH_HEN = i.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52012, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52012, @Msg, 1; END
 END
 GO
 
@@ -1410,13 +1430,13 @@ BEGIN
                                  N' từ lịch sử y tế mã ', d.MA_LICH_SU_Y_TE, N' sang lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N' sau khi đã tạo.')
     FROM inserted i JOIN deleted d ON d.MA_HOA_DON = i.MA_HOA_DON
     WHERE i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52017, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52017, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được phát sinh hóa đơn (lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N').')
     FROM inserted i
     JOIN LICH_SU_Y_TE ls ON ls.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
     JOIN LICH_HEN lh ON lh.MA_LICH_HEN = ls.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52013, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52013, @Msg, 1; END
 END
 GO
 
@@ -1431,13 +1451,13 @@ BEGIN
                                  N' từ lịch sử y tế mã ', d.MA_LICH_SU_Y_TE, N' sang lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N' sau khi đã tạo.')
     FROM inserted i JOIN deleted d ON d.MA_DON_THUOC = i.MA_DON_THUOC
     WHERE i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52018, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52018, @Msg, 1; END
     SELECT TOP (1) @Msg = CONCAT(N'Chỉ lịch hẹn đã Hoàn thành mới được phát sinh đơn thuốc (lịch sử y tế mã ', i.MA_LICH_SU_Y_TE, N').')
     FROM inserted i
     JOIN LICH_SU_Y_TE ls ON ls.MA_LICH_SU_Y_TE = i.MA_LICH_SU_Y_TE
     JOIN LICH_HEN lh ON lh.MA_LICH_HEN = ls.MA_LICH_HEN
     WHERE lh.TRANG_THAI <> N'Hoàn thành';
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52019, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52019, @Msg, 1; END
 END
 GO
 
@@ -1474,7 +1494,7 @@ BEGIN
            OR i.PHI_KHAM_KHI_LAP <> d.PHI_KHAM_KHI_LAP
            OR i.MA_LICH_SU_Y_TE <> d.MA_LICH_SU_Y_TE)
       AND (bs.PHI_KHAM IS NULL OR i.PHI_KHAM_KHI_LAP <> bs.PHI_KHAM);
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52050, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52050, @Msg, 1; END
 END
 GO
 
@@ -1496,7 +1516,7 @@ BEGIN
            OR i.MA_THUOC <> d.MA_THUOC
            OR i.MA_DON_THUOC <> d.MA_DON_THUOC)
       AND i.DON_GIA_KHI_KE <> t.DON_GIA;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52051, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52051, @Msg, 1; END
 END
 GO
 
@@ -1526,7 +1546,7 @@ BEGIN
                  FROM CHI_TIET_DON_THUOC ct
                  WHERE ct.MA_DON_THUOC = m.MA_DON_THUOC AND ct.MA_THUOC = m.MA_THUOC) s
     WHERE s.TongSoLuong > t.SO_LUONG_TON;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52020, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52020, @Msg, 1; END
 END
 GO
 
@@ -1557,7 +1577,7 @@ BEGIN
     JOIN CHI_TIET_DON_THUOC ct ON ct.MA_DON_THUOC = s.MA_DON_THUOC AND ct.MA_THUOC = i.MA_THUOC
     WHERE i.SO_LUONG_TON <> d.SO_LUONG_TON
       AND s.TongSoLuong > i.SO_LUONG_TON;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52021, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52021, @Msg, 1; END
 END
 GO
 
@@ -1587,7 +1607,7 @@ BEGIN
                         AND o.MA_LICH_LAM_VIEC <> i.MA_LICH_LAM_VIEC
                         AND i.GIO_BAT_DAU < o.GIO_KET_THUC
                         AND i.GIO_KET_THUC > o.GIO_BAT_DAU;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52030, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52030, @Msg, 1; END
 END
 GO
 
@@ -1617,7 +1637,7 @@ BEGIN
       AND (dbo.fn_ThuTrongTuan(k.NGAY) <> i.THU_TRONG_TUAN
         OR k.GIO < i.GIO_BAT_DAU
         OR k.GIO >= i.GIO_KET_THUC);
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51010, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51010, @Msg, 1; END
 
     SELECT TOP (1) @Msg = CONCAT(N'Không thể đổi bác sĩ của lịch làm việc mã ', i.MA_LICH_LAM_VIEC,
                                  N' vì ca đã có lịch hẹn còn hiệu lực đang sử dụng.')
@@ -1626,7 +1646,7 @@ BEGIN
     JOIN KHUNG_GIO_HEN k ON k.MA_LICH_LAM_VIEC = i.MA_LICH_LAM_VIEC
     JOIN LICH_HEN h ON h.MA_KHUNG_GIO_HEN = k.MA_KHUNG_GIO_HEN AND h.TRANG_THAI <> N'Đã hủy'
     WHERE i.MA_BAC_SI <> d.MA_BAC_SI;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 51011, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 51011, @Msg, 1; END
 END
 GO
 
@@ -1653,7 +1673,22 @@ BEGIN
     JOIN dbo.TAI_KHOAN s ON s.MA_TAI_KHOAN = i.MA_BS_GIAM_SAT
     WHERE i.MA_BS_GIAM_SAT IS NOT NULL
       AND (i.LOAI_TAI_KHOAN <> N'Bác sĩ' OR s.LOAI_TAI_KHOAN <> N'Bác sĩ');
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52041, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52041, @Msg, 1; END
+
+    -- Không đổi loại của một bác sĩ (vd sang Bệnh nhân) khi tài khoản khác
+    -- vẫn đang được bác sĩ này giám sát. Kiểm tra trạng thái cuối (đọc
+    -- TAI_KHOAN sau UPDATE): một câu lệnh đồng thời xóa các con trỏ
+    -- MA_BS_GIAM_SAT của tài khoản dưới quyền vẫn hợp lệ.
+    SELECT TOP (1) @Msg = CONCAT(N'Không thể đổi loại tài khoản của bác sĩ mã ',
+                                 i.MA_TAI_KHOAN, N' sang "', i.LOAI_TAI_KHOAN,
+                                 N'" vì tài khoản mã ', r.MA_TAI_KHOAN,
+                                 N' đang được người này giám sát.')
+    FROM inserted i
+    JOIN deleted d ON d.MA_TAI_KHOAN = i.MA_TAI_KHOAN
+    JOIN dbo.TAI_KHOAN r ON r.MA_BS_GIAM_SAT = i.MA_TAI_KHOAN
+    WHERE d.LOAI_TAI_KHOAN = N'Bác sĩ' AND i.LOAI_TAI_KHOAN <> N'Bác sĩ'
+      AND r.MA_TAI_KHOAN <> i.MA_TAI_KHOAN;
+    IF @Msg IS NOT NULL BEGIN THROW 52044, @Msg, 1; END
 END
 GO
 
@@ -1673,7 +1708,7 @@ BEGIN
     JOIN dbo.TAI_KHOAN r ON r.MA_TAI_KHOAN = i.MA_NGUOI_KIEM_DUYET
     WHERE i.MA_NGUOI_KIEM_DUYET IS NOT NULL
       AND (r.LOAI_TAI_KHOAN <> N'Quản trị viên' OR r.LA_NGUOI_KIEM_DUYET <> 1);
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52042, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52042, @Msg, 1; END
 
     -- Không hạ vai trò kiểm duyệt (1 -> 0/NULL) của một tài khoản đang được
     -- tài khoản khác trỏ tới làm người kiểm duyệt.
@@ -1684,7 +1719,7 @@ BEGIN
     JOIN deleted d ON d.MA_TAI_KHOAN = i.MA_TAI_KHOAN
     JOIN dbo.TAI_KHOAN r ON r.MA_NGUOI_KIEM_DUYET = i.MA_TAI_KHOAN
     WHERE d.LA_NGUOI_KIEM_DUYET = 1 AND i.LA_NGUOI_KIEM_DUYET <> 1;
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52043, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52043, @Msg, 1; END
 END
 GO
 
@@ -1730,7 +1765,7 @@ BEGIN
     WHERE cur.MA_BS_GIAM_SAT IS NOT NULL
       AND CHARINDEX(N'/' + CAST(cur.MA_BS_GIAM_SAT AS NVARCHAR(20)) + N'/', c.DuongDan) > 0
     OPTION (MAXRECURSION 1000);
-    IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52040, @Msg, 1; END
+    IF @Msg IS NOT NULL BEGIN THROW 52040, @Msg, 1; END
 END
 GO
 
@@ -2050,6 +2085,13 @@ BEGIN
     END
     IF @Trang IS NULL OR @Trang < 1
         THROW 53106, N'So trang phai la so nguyen >= 1.', 1;
+    IF @Trang > 1000000 OR @KichThuocTrang > 1000
+    BEGIN
+        SET @Msg = CONCAT(N'Phan trang qua lon: Trang=', ISNULL(CAST(@Trang AS NVARCHAR(20)), N'NULL'),
+                           N' (toi da 1000000), KichThuocTrang=', ISNULL(CAST(@KichThuocTrang AS NVARCHAR(20)), N'NULL'),
+                           N' (toi da 1000).');
+        THROW 53108, @Msg, 1;
+    END
     IF @KichThuocTrang IS NULL OR @KichThuocTrang NOT BETWEEN 1 AND 100
         THROW 53107, N'Kich thuoc trang phai nam trong khoang 1..100.', 1;
 
@@ -2111,7 +2153,7 @@ BEGIN
         CASE WHEN @SapXep = N'MaLichHenAsc' THEN lh.MA_LICH_HEN END ASC,
         CASE WHEN @SapXep = N'MaLichHenDesc' THEN lh.MA_LICH_HEN END DESC,
         lh.MA_LICH_HEN ASC
-    OFFSET (@Trang - 1) * @KichThuocTrang ROWS
+    OFFSET (CAST(@Trang - 1 AS BIGINT) * CAST(@KichThuocTrang AS BIGINT)) ROWS
     FETCH NEXT @KichThuocTrang ROWS ONLY;
 END
 GO
@@ -2278,8 +2320,6 @@ BEGIN
         ON lsyt.MA_LICH_HEN = lh.MA_LICH_HEN
     LEFT JOIN dbo.v_HoaDon vh
         ON vh.MA_LICH_SU_Y_TE = lsyt.MA_LICH_SU_Y_TE
-    LEFT JOIN dbo.v_DonThuoc vd
-        ON vd.MA_LICH_SU_Y_TE = lsyt.MA_LICH_SU_Y_TE
     LEFT JOIN dbo.DANH_GIA dg
         ON dg.MA_LICH_HEN = lh.MA_LICH_HEN
     WHERE (@MaChuyenKhoa IS NULL OR bs.MA_CHUYEN_KHOA = @MaChuyenKhoa)
@@ -2307,7 +2347,7 @@ GO
 --           DON_GIA_KHI_KE) voi IF/WHILE. Day la cach lam theo dung yeu cau
 --           "cursor + loop" cua muc 2.4; ban set-based tuong duong la
 --           SUM trong VIEW v_DonThuoc (demo doi chieu hai gia tri).
---   2) dbo.fn_LichHenCuaBacSi (@MaBacSi, @TuNgay, @DenNgay, @TrangThai = NULL)
+--   2) dbo.fn_LichHenCuaBacSi (@MaBacSi, @TuNgay, @DenNgay, @TrangThai)
 --        -> bang (multi-statement TVF): lich hen cua 1 bac si trong khoang
 --           ngay kham, dung cursor duyet tung lich hen va IF/WHILE de xep
 --           hang danh gia (SO_SAO >= 4: 'Tot', >= 3: 'Kha', con lai:
@@ -2366,8 +2406,7 @@ AS
 BEGIN
     DECLARE @TongTien DECIMAL(12, 2) = 0,
             @SoLuong INT,
-            @DonGia DECIMAL(12, 2),
-            @SoDongDaCong INT = 0;
+            @DonGia DECIMAL(12, 2);
 
     -- Validate tham so dau vao (khong THROW duoc trong UDF -> RETURN NULL)
     IF @MaLichSuYTe IS NULL OR @MaLichSuYTe <= 0 RETURN NULL;
@@ -2389,7 +2428,6 @@ BEGIN
         IF @SoLuong IS NOT NULL AND @SoLuong > 0 AND @DonGia IS NOT NULL AND @DonGia > 0
         BEGIN
             SET @TongTien = @TongTien + @SoLuong * @DonGia;
-            SET @SoDongDaCong = @SoDongDaCong + 1;
         END
         FETCH NEXT FROM curDongThuoc INTO @SoLuong, @DonGia;
     END
@@ -2407,7 +2445,7 @@ CREATE OR ALTER FUNCTION dbo.fn_LichHenCuaBacSi
     @MaBacSi   INT,
     @TuNgay    DATE,
     @DenNgay   DATE,
-    @TrangThai NVARCHAR(30) = NULL
+    @TrangThai NVARCHAR(30)
 )
 RETURNS @KetQua TABLE
 (
