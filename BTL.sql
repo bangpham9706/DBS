@@ -8,8 +8,11 @@
 --   LA_NGUOI_KIEM_DUYET) vì 8C không biểu diễn được quản trị viên kiêm cả hai vai trò.
 --   CHECK row-local CK_TK_PHAN_LOAI thi hành total/disjoint/overlap ngay trong CREATE TABLE.
 --   Thuộc tính dẫn xuất (số sao trung bình,
--- tổng thanh toán, tổng tiền thuốc, thành tiền, trạng thái khung giờ) KHÔNG
--- lưu cột mà tính qua VIEW/FUNCTION (xem btl2_lich_hen_2.1_2.2.sql).
+-- tổng thanh toán, tổng tiền thuốc, thành tiền, trạng thái khung giờ) được tính
+-- qua VIEW/FUNCTION (xem btl2_lich_hen_2.1_2.2.sql). Khi cài Phần 3
+-- (btl2_222_stored_derived_triggers_optional.sql, bằng chứng mục 2.2.2), hai
+-- bản lưu cột DON_THUOC.TONG_TIEN_THUOC và HOA_DON.TONG_THANH_TOAN được thêm
+-- vào và duy trì bởi trigger; VIEW vẫn là nguồn đối chiếu độc lập với bản lưu.
 -- KHUNG_GIO_HEN.GIO là THỜI ĐIỂM BẮT ĐẦU của lượt khám (đặc tả không quy định
 -- thời lượng khung giờ); hai lịch hẹn của cùng bệnh nhân trùng nhau khi cùng
 -- ngày và cùng giờ bắt đầu.
@@ -33,6 +36,10 @@ GO
 USE QL_PHONG_KHAM;
 GO
 
+IF DB_NAME() <> N'QL_PHONG_KHAM'
+    THROW 50000, N'Co so du lieu hien tai khong phai QL_PHONG_KHAM; hay USE QL_PHONG_KHAM truoc khi chay script.', 1;
+GO
+
 -- ============================================================================
 -- 1. SCRIPT RESET: XÓA CÁC ĐỐI TƯỢNG THEO THỨ TỰ NGƯỢC (CON TRƯỚC, CHA SAU)
 --    Xóa view/function của btl2 trước, xóa bảng con trước để không vướng FK.
@@ -46,14 +53,20 @@ DROP VIEW IF EXISTS BAC_SI;
 DROP VIEW IF EXISTS QUAN_TRI_VIEN;
 DROP VIEW IF EXISTS NGUOI_QUAN_LY;
 DROP VIEW IF EXISTS NGUOI_KIEM_DUYET;
-DROP FUNCTION IF EXISTS dbo.fn_ThuTrongTuan;
 DROP PROCEDURE IF EXISTS sp_LichHen_Them;
 DROP PROCEDURE IF EXISTS sp_LichHen_Sua;
 DROP PROCEDURE IF EXISTS sp_LichHen_Xoa;
 DROP PROCEDURE IF EXISTS sp_LichHen_KiemTraKhungGio;
+DROP PROCEDURE IF EXISTS sp_LichHen_TimKiemNangCao;
+DROP PROCEDURE IF EXISTS sp_ThongKe_Dashboard;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBenhNhan;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoBacSi;
 DROP PROCEDURE IF EXISTS sp_TaiKhoan_TaoQuanTriVien;
+DROP FUNCTION IF EXISTS dbo.fn_TongTienThuocTheoLichSuYTe;
+DROP FUNCTION IF EXISTS dbo.fn_LichHenCuaBacSi;
+-- dbo.fn_ThuTrongTuan KHÔNG xóa ở đây: các trigger trên LICH_HEN/
+-- KHUNG_GIO_HEN/LICH_LAM_VIEC và sp_LichHen_KiemTraKhungGio còn phụ thuộc
+-- nó. Nó được xóa sau khi bảng (trigger xóa theo bảng) ở khối DROP TABLE.
 -- Vòng FK TAI_KHOAN <-> NGUOI_KIEM_DUYET phải cắt trước khi DROP bảng.
 IF OBJECT_ID(N'dbo.FK_TK_NGUOI_KIEM_DUYET', N'F') IS NOT NULL
     ALTER TABLE dbo.TAI_KHOAN DROP CONSTRAINT FK_TK_NGUOI_KIEM_DUYET;
@@ -82,6 +95,9 @@ DROP TABLE IF EXISTS LICH_LAM_VIEC;
 DROP TABLE IF EXISTS CHUYEN_KHOA;
 DROP TABLE IF EXISTS THUOC;
 DROP TABLE IF EXISTS TAI_KHOAN;
+GO
+-- Sau khi bảng/triggers phụ thuộc và các thủ tục trên đã bị xóa:
+DROP FUNCTION IF EXISTS dbo.fn_ThuTrongTuan;
 GO
 
 -- ============================================================================
@@ -381,7 +397,8 @@ CREATE TABLE LICH_SU_Y_TE (
     CONSTRAINT FK_LSYT_LICH_HEN FOREIGN KEY (MA_LICH_HEN) REFERENCES LICH_HEN(MA_LICH_HEN)
 );
 
--- Bảng 18: HÓA_ĐƠN (FK #21 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng thanh toán là dẫn xuất -> view)
+-- Bảng 18: HÓA_ĐƠN (FK #21 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng thanh toán là dẫn xuất -> VIEW,
+-- thêm bản lưu cột TONG_THANH_TOAN do trigger duy trì khi cài Phần 3, mục 2.2.2)
 CREATE TABLE HOA_DON (
     MA_HOA_DON       INT IDENTITY(1,1) PRIMARY KEY,
     PHUONG_THUC_TT   NVARCHAR(50)   NOT NULL DEFAULT N'Tiền mặt'
@@ -395,7 +412,8 @@ CREATE TABLE HOA_DON (
     CONSTRAINT FK_HD_LSYT FOREIGN KEY (MA_LICH_SU_Y_TE) REFERENCES LICH_SU_Y_TE(MA_LICH_SU_Y_TE)
 );
 
--- Bảng 19: ĐƠN_THUỐC (FK #22 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng tiền thuốc là dẫn xuất -> view)
+-- Bảng 19: ĐƠN_THUỐC (FK #22 - UNIQUE 1:1 với LỊCH_SỬ_Y_TẾ; tổng tiền thuốc là dẫn xuất -> VIEW,
+-- thêm bản lưu cột TONG_TIEN_THUOC do trigger duy trì khi cài Phần 3, mục 2.2.2)
 CREATE TABLE DON_THUOC (
     MA_DON_THUOC    INT IDENTITY(1,1) PRIMARY KEY,
     GHI_CHU         NVARCHAR(500) NULL,
@@ -421,6 +439,23 @@ CREATE TABLE CHI_TIET_DON_THUOC (
     CONSTRAINT FK_CTDT_DON_THUOC FOREIGN KEY (MA_DON_THUOC) REFERENCES DON_THUOC(MA_DON_THUOC),
     CONSTRAINT FK_CTDT_THUOC     FOREIGN KEY (MA_THUOC)     REFERENCES THUOC(MA_THUOC)
 );
+GO
+
+-- Index phụ trên các cột khóa ngoại chưa có index với cột này dẫn đầu
+-- (SQL Server không tự tạo index cho FK; PK/UNIQUE hiện có dẫn đầu bằng cột
+-- khác nên không phục vụ các truy vấn/join theo các cột dưới đây).
+CREATE INDEX IX_LICH_HEN_MA_BENH_NHAN
+    ON dbo.LICH_HEN (MA_BENH_NHAN);
+CREATE INDEX IX_NHAT_KY_DANG_NHAP_MA_TAI_KHOAN
+    ON dbo.NHAT_KY_DANG_NHAP (MA_TAI_KHOAN);
+CREATE INDEX IX_CHI_TIET_DON_THUOC_MA_THUOC
+    ON dbo.CHI_TIET_DON_THUOC (MA_THUOC);
+CREATE INDEX IX_TAI_KHOAN_MA_CHUYEN_KHOA
+    ON dbo.TAI_KHOAN (MA_CHUYEN_KHOA);
+CREATE INDEX IX_TAI_KHOAN_MA_BS_GIAM_SAT
+    ON dbo.TAI_KHOAN (MA_BS_GIAM_SAT);
+CREATE INDEX IX_TAI_KHOAN_MA_NGUOI_KIEM_DUYET
+    ON dbo.TAI_KHOAN (MA_NGUOI_KIEM_DUYET);
 GO
 
 -- ============================================================================

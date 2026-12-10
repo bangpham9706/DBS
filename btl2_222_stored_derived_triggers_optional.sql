@@ -55,6 +55,10 @@
 --   Trigger viet set-based (xu ly nhieu dong trong 1 cau lenh), co guard
 --   "chi UPDATE khi gia tri khac" de khong lap vo han khi trigger tu cap nhat
 --   bang cua chinh no (ke ca neu bat recursive triggers o muc server).
+--   Luu y: lien ket DON_THUOC.MA_LICH_SU_Y_TE / HOA_DON.MA_LICH_SU_Y_TE bat
+--   bien sau khi tao (trigger core 52017/52018), nen doi lien ket bi chan o
+--   muc core; cac trigger duoi day van tinh lai ca hai phia lien quan de
+--   phong thu neu duoc goi trong cac duong khac.
 -- ============================================================================
 
 SET QUOTED_IDENTIFIER ON;
