@@ -181,21 +181,19 @@ BEGIN TRANSACTION;
     DECLARE @ThuTu TINYINT = dbo.fn_ThuTrongTuan(@NgayTuongLai);
     DECLARE @MaLichLamViecMoi INT, @MaKhungGioMoi INT, @MaLichHenMoi INT;
 
-    INSERT INTO dbo.LICH_LAM_VIEC (THU_TRONG_TUAN, GIO_BAT_DAU, GIO_KET_THUC, MA_BAC_SI, LOAI_TAI_KHOAN)
-    VALUES (@ThuTu, '18:00:00', '19:00:00', 6, N'Bác sĩ');
+    INSERT INTO dbo.LICH_LAM_VIEC (THU_TRONG_TUAN, GIO_BAT_DAU, GIO_KET_THUC, MA_BAC_SI, LA_BAC_SI)
+    VALUES (@ThuTu, '18:00:00', '19:00:00', 6, 1);
     SET @MaLichLamViecMoi = SCOPE_IDENTITY();
 
     INSERT INTO dbo.KHUNG_GIO_HEN (NGAY, GIO, MA_LICH_LAM_VIEC)
     VALUES (@NgayTuongLai, '18:30:00', @MaLichLamViecMoi);
     SET @MaKhungGioMoi = SCOPE_IDENTITY();
 
-    -- *** LUU Y: tren nhanh main hien tai, sp_LichHen_Them INSERT vao
-    --     LICH_HEN nhung khong truyen LOAI_BENH_NHAN (NOT NULL, khong DEFAULT)
-    --     nen se THROW 515. Day la loi cua file 2.1/schema do child khac so
-    --     huu (se duoc sua o nhanh schema-fix). Demo bat loi nay bang
-    --     TRY/CATCH de bao FAIL ro rang va tiep tuc cac muc con lai; sau khi
-    --     nhanh do merge (Them truyen typed-key hoac cot co DEFAULT), muc 5
-    --     se tu PASS ma khong can sua file demo.
+    -- *** LUU Y: sp_LichHen_Them INSERT vao LICH_HEN kem cot dong hanh Boolean
+    --     LA_BENH_NHAN = 1 (NOT NULL, khong DEFAULT) de khoa ngoai hop thanh
+    --     (MA_BENH_NHAN, LA_BENH_NHAN) tro dung benh nhan. Neu ban schema cu
+    --     ma Them khong truyen cot nay thi loi 515; demo bat bang TRY/CATCH
+    --     de bao FAIL ro rang va tiep tuc cac muc con lai.
     BEGIN TRY
     EXEC dbo.sp_LichHen_Them
          @MaBenhNhan = 1, @MaKhungGioHen = @MaKhungGioMoi,

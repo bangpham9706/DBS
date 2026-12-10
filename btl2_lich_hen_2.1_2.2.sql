@@ -175,8 +175,8 @@ BEGIN
         BEGIN TRANSACTION;
             EXEC sp_LichHen_KiemTraKhungGio @MaBenhNhan, @MaKhungGioHen, NULL, @MaBacSi OUTPUT;
 
-            INSERT INTO LICH_HEN (MA_BENH_NHAN, LOAI_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT)
-            VALUES (@MaBenhNhan, N'Bệnh nhân', @MaKhungGioHen, @Now, LTRIM(RTRIM(@TrieuChung)), N'Chờ xác nhận', @Now);
+            INSERT INTO LICH_HEN (MA_BENH_NHAN, LA_BENH_NHAN, MA_KHUNG_GIO_HEN, NGAY_DAT, TRIEU_CHUNG, TRANG_THAI, NGAY_CAP_NHAT)
+            VALUES (@MaBenhNhan, 1, @MaKhungGioHen, @Now, LTRIM(RTRIM(@TrieuChung)), N'Chờ xác nhận', @Now);
             SET @MaLichHenMoi = SCOPE_IDENTITY();
         COMMIT TRANSACTION;
     END TRY
@@ -512,23 +512,28 @@ SELECT bs.MA_TAI_KHOAN AS MA_BAC_SI,
                JOIN KHUNG_GIO_HEN kgh ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
                JOIN LICH_LAM_VIEC llv ON llv.MA_LICH_LAM_VIEC = kgh.MA_LICH_LAM_VIEC
                WHERE llv.MA_BAC_SI = bs.MA_TAI_KHOAN), 0) AS SO_SAO_TRUNG_BINH
-FROM dbo.TAI_KHOAN bs WHERE bs.LOAI_TAI_KHOAN = N'Bác sĩ';
+FROM dbo.TAI_KHOAN bs WHERE bs.LA_BAC_SI = 1;
 GO
 
---| 5. PHÂN CẤP TÀI KHOẢN — SINGLE TABLE INHERITANCE (đặc tả mục 1.2 + 1.3) |
--- Thiết kế cũ (Option 8A/typed-key với 5 bảng con riêng) KHÔNG thi hành được
+--| 5. PHÂN CẤP TÀI KHOẢN — OPTION 8D, MỘT QUAN HỆ + THUỘC TÍNH LOẠI BOOLEAN (đặc tả mục 1.2 + 1.3) |
+-- Thiết kế cũ (Option 8A với 5 bảng con riêng) KHÔNG thi hành được
 -- total participation bằng FK/CHECK: FK CHILD->PARENT chỉ kiểm tra chiều con->cha;
 -- không có chiều ngược lại, nên cha trần (parent không có con) và xóa con cuối
 -- vẫn hợp lệ. SQL Server không có deferred FK/assertion ở commit.
--- Thiết kế hiện tại (BTL.sql mục 2): mọi subclass nằm trong TAI_KHOAN, cột
--- LOAI_TAI_KHOAN là discriminator, CHECK row-local CK_TK_PHAN_LOAI thi hành
--- đúng một loại + dữ liệu bắt buộc của loại đó ngay trong cùng dòng.
+-- Thiết kế hiện tại (BTL.sql mục 2): Option 8D — MỘT quan hệ TAI_KHOAN chứa
+-- thuộc tính của superclass và mọi subclass, kèm năm thuộc tính loại Boolean
+-- (LA_BENH_NHAN/LA_BAC_SI/LA_QUAN_TRI_VIEN cho chuyên biệt hóa rời nhau cấp 1;
+-- LA_NGUOI_QUAN_LY/LA_NGUOI_KIEM_DUYET cho chuyên biệt hóa chồng lấn cấp 2).
+-- CHECK row-local CK_TK_PHAN_LOAI thi hành đúng-một-loại cấp 1, ít-nhất-một-vai-trò
+-- cấp 2 và dữ liệu bắt buộc của loại đó ngay trong cùng dòng.
 -- BENH_NHAN/BAC_SI/QUAN_TRI_VIEN/NGUOI_QUAN_LY/NGUOI_KIEM_DUYET là VIEW lọc.
--- Tham chiếu ngoài dùng khóa hợp thành trên TAI_KHOAN: (id, LOAI) cho
--- bệnh nhân/bác sĩ/quản trị viên và cho con trỏ người kiểm duyệt, (id,
--- LA_NGUOI_QUAN_LY=1) cho người quản lý. Cờ LA_NGUOI_KIEM_DUYET là vai trò
--- thuần trên dòng quản trị viên, không làm khóa phân loại của con trỏ
--- kiểm duyệt (xem ghi chú ở BTL.sql mục 2 và mục 9 ở file này).
+-- Tham chiếu ngoài dùng khóa hợp thành trên TAI_KHOAN: (id, LA_BENH_NHAN=1) cho
+-- bệnh nhân, (id, LA_BAC_SI=1) cho bác sĩ, (id, LA_QUAN_TRI_VIEN=1) cho quản trị
+-- viên và cho con trỏ người kiểm duyệt (qua cột đồng hành Boolean
+-- NGUOI_KIEM_DUYET_LA_QUAN_TRI_VIEN), (id, LA_NGUOI_QUAN_LY=1) cho người quản lý.
+-- Cờ LA_NGUOI_KIEM_DUYET chỉ là thuộc tính loại cấp 2 trên dòng quản trị viên,
+-- không làm khóa phân loại của con trỏ kiểm duyệt (xem ghi chú ở BTL.sql mục 2
+-- và mục 9 ở file này).
 
 -- 5.2 Thủ tục tạo tài khoản (một INSERT duy nhất vào TAI_KHOAN; vẫn giữ chữ ký
 --     cũ để mã gọi không đổi). Nếu dữ liệu con không hợp lệ (vd PHI_KHAM NULL
@@ -548,9 +553,9 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
+        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE, NHOM_MAU)
     VALUES
-        (@TenDangNhap, @MatKhau, N'Bệnh nhân', @HoTen, @GioiTinh, @DiaChiLienHe, @NhomMau);
+        (@TenDangNhap, @MatKhau, 1, 0, 0, @HoTen, @GioiTinh, @DiaChiLienHe, @NhomMau);
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
 END
 GO
@@ -571,10 +576,10 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
          HOC_VI, PHI_KHAM, MA_CHUYEN_KHOA, MA_BS_GIAM_SAT)
     VALUES
-        (@TenDangNhap, @MatKhau, N'Bác sĩ', @HoTen, @GioiTinh, @DiaChiLienHe,
+        (@TenDangNhap, @MatKhau, 0, 1, 0, @HoTen, @GioiTinh, @DiaChiLienHe,
          @HocVi, @PhiKham, @MaChuyenKhoa, @MaBsGiamSat);
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
 END
@@ -600,10 +605,10 @@ BEGIN
     IF ISNULL(@LaNguoiQuanLy, 0) = 0 AND ISNULL(@LaNguoiKiemDuyet, 0) = 0
         THROW 52014, N'Quản trị viên phải thuộc ít nhất một vai trò: NGƯỜI_QUẢN_LÝ và/hoặc NGƯỜI_KIỂM_DUYỆT.', 1;
     INSERT INTO dbo.TAI_KHOAN
-        (TEN_DANG_NHAP, MAT_KHAU, LOAI_TAI_KHOAN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
+        (TEN_DANG_NHAP, MAT_KHAU, LA_BENH_NHAN, LA_BAC_SI, LA_QUAN_TRI_VIEN, HO_TEN, GIOI_TINH, DIA_CHI_LIEN_HE,
          LA_NGUOI_QUAN_LY, LA_NGUOI_KIEM_DUYET)
     VALUES
-        (@TenDangNhap, @MatKhau, N'Quản trị viên', @HoTen, @GioiTinh, @DiaChiLienHe,
+        (@TenDangNhap, @MatKhau, 0, 0, 1, @HoTen, @GioiTinh, @DiaChiLienHe,
          CAST(ISNULL(@LaNguoiQuanLy, 0) AS BIT),
          CAST(ISNULL(@LaNguoiKiemDuyet, 0) AS BIT));
     SET @MaTaiKhoanMoi = CAST(SCOPE_IDENTITY() AS INT);
@@ -856,7 +861,7 @@ BEGIN
     FROM inserted i
     JOIN dbo.TAI_KHOAN s ON s.MA_TAI_KHOAN = i.MA_BS_GIAM_SAT
     WHERE i.MA_BS_GIAM_SAT IS NOT NULL
-      AND (i.LOAI_TAI_KHOAN <> N'Bác sĩ' OR s.LOAI_TAI_KHOAN <> N'Bác sĩ');
+      AND (i.LA_BAC_SI <> 1 OR s.LA_BAC_SI <> 1);
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52041, @Msg, 1; END
 END
 GO
@@ -876,7 +881,7 @@ BEGIN
     FROM inserted i
     JOIN dbo.TAI_KHOAN r ON r.MA_TAI_KHOAN = i.MA_NGUOI_KIEM_DUYET
     WHERE i.MA_NGUOI_KIEM_DUYET IS NOT NULL
-      AND (r.LOAI_TAI_KHOAN <> N'Quản trị viên' OR ISNULL(r.LA_NGUOI_KIEM_DUYET, 0) <> 1);
+      AND (r.LA_QUAN_TRI_VIEN <> 1 OR r.LA_NGUOI_KIEM_DUYET <> 1);
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52042, @Msg, 1; END
 
     -- Không hạ vai trò kiểm duyệt (1 -> 0/NULL) của một tài khoản đang được
@@ -887,7 +892,7 @@ BEGIN
     FROM inserted i
     JOIN deleted d ON d.MA_TAI_KHOAN = i.MA_TAI_KHOAN
     JOIN dbo.TAI_KHOAN r ON r.MA_NGUOI_KIEM_DUYET = i.MA_TAI_KHOAN
-    WHERE ISNULL(d.LA_NGUOI_KIEM_DUYET, 0) = 1 AND ISNULL(i.LA_NGUOI_KIEM_DUYET, 0) <> 1;
+    WHERE d.LA_NGUOI_KIEM_DUYET = 1 AND i.LA_NGUOI_KIEM_DUYET <> 1;
     IF @Msg IS NOT NULL BEGIN ROLLBACK TRANSACTION; THROW 52043, @Msg, 1; END
 END
 GO
@@ -916,7 +921,7 @@ BEGIN
                     + CAST(i.MA_BS_GIAM_SAT AS NVARCHAR(20)) + N'/' AS NVARCHAR(4000)) AS DuongDan,
                1 AS Bac
         FROM inserted i
-        WHERE i.LOAI_TAI_KHOAN = N'Bác sĩ' AND i.MA_BS_GIAM_SAT IS NOT NULL
+        WHERE i.LA_BAC_SI = 1 AND i.MA_BS_GIAM_SAT IS NOT NULL
         UNION ALL
         SELECT c.BatDau,
                b.MA_BS_GIAM_SAT,

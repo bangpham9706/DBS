@@ -39,7 +39,7 @@
 --
 -- *** GIA DINH TEN SCHEMA (QUAN TRONG KHI MERGE Voi nhanh sua schema):
 --   Khoa vao dung ten hien tai tren nhanh main:
---     TAI_KHOAN(MA_TAI_KHOAN, LOAI_TAI_KHOAN, HO_TEN)      -- bac si STI
+--     TAI_KHOAN(MA_TAI_KHOAN, LA_BAC_SI, HO_TEN)      -- bac si (Option 8D)
 --     LICH_SU_Y_TE(MA_LICH_SU_Y_TE, MA_LICH_HEN)
 --     DON_THUOC(MA_DON_THUOC, MA_LICH_SU_Y_TE)              -- 1:1
 --     CHI_TIET_DON_THUOC(MA_DON_THUOC, SO_THU_TU, SO_LUONG, DON_GIA_KHI_KE)
@@ -134,7 +134,7 @@ BEGIN
         RETURN;
     IF NOT EXISTS (
         SELECT 1 FROM dbo.TAI_KHOAN
-        WHERE MA_TAI_KHOAN = @MaBacSi AND LOAI_TAI_KHOAN = N'Bác sĩ')
+        WHERE MA_TAI_KHOAN = @MaBacSi AND LA_BAC_SI = 1)
         RETURN;
 
     DECLARE @MaLichHen INT, @MaBenhNhan INT, @HoTen NVARCHAR(100),
@@ -148,7 +148,7 @@ BEGIN
         FROM dbo.LICH_HEN lh
         JOIN dbo.TAI_KHOAN bn
             ON bn.MA_TAI_KHOAN = lh.MA_BENH_NHAN
-           AND bn.LOAI_TAI_KHOAN = N'Bệnh nhân'
+           AND bn.LA_BENH_NHAN = 1
         JOIN dbo.KHUNG_GIO_HEN kgh
             ON kgh.MA_KHUNG_GIO_HEN = lh.MA_KHUNG_GIO_HEN
         JOIN dbo.LICH_LAM_VIEC llv

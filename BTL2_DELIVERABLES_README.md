@@ -54,25 +54,26 @@ The chain demonstrates the required ordering: line totals → `B`
 
 ## Schema-name assumptions (re-check at merge!)
 
-All new SQL is written against the **current main-branch names**: STI
-`TAI_KHOAN` (doctors/patients in one table, `MA_CHUYEN_KHOA` on `TAI_KHOAN`),
+All new SQL is written against the **current main-branch names**: Option 8D
+single relation `TAI_KHOAN` (one table for the whole account hierarchy, boolean
+type attributes `LA_BENH_NHAN`/`LA_BAC_SI`/`LA_QUAN_TRI_VIEN`/
+`LA_NGUOI_QUAN_LY`/`LA_NGUOI_KIEM_DUYET`, `MA_CHUYEN_KHOA` on `TAI_KHOAN`),
 `LICH_HEN → KHUNG_GIO_HEN → LICH_LAM_VIEC → TAI_KHOAN(bác sĩ)` chain,
 `DANH_GIA.SO_SAO` 1:1, `v_HoaDon`/`v_DonThuoc` views, and the 1:1 uniques
 `UQ_DT_LICH_SU`/`UQ_HD_LICH_SU`. Each file header lists the exact columns it
-assumes. **If the schema-fix branch renames any table/column, changes the STI
+assumes. **If the schema-fix branch renames any table/column, changes the Option 8D
 model, drops those uniques, adds its own derived columns with the same names,
 or renames the views, the affected JOINs/triggers must be adjusted before
 merging** — the headers say precisely where.
 
-## Known upstream issue found while testing (not fixed here — other strand owns it)
+## Known upstream issue found while testing — since fixed on main
 
-On current main, `sp_LichHen_Them` INSERTs into `LICH_HEN` without
-`LOAI_BENH_NHAN` (`NOT NULL`, no default) and fails with error 515. The demo's
-§5 section therefore prints `FAIL MUC 5 (known issue …)` and continues; once the
-schema-fix branch makes `sp_LichHen_Them` supply the typed key (or makes the
-column defaulted), §5 passes with no demo change. `sp_LichHen_Sua`/`Xoa` could
-not be exercised on main for the same reason (they are only reachable after a
-successful `Them` in the demo flow) — they remain **unverified until the merge**.
+On current main, `sp_LichHen_Them` INSERTs into `LICH_HEN` supplying the typed
+companion column (`LOAI_BENH_NHAN` before the Option 8D conversion, now
+`LA_BENH_NHAN = 1`, `NOT NULL` with no default), so the old error-515 failure is
+gone and the demo's §5 (`Them`/`Sua`/`Xoa`) runs end-to-end. Re-verify §5 on
+every schema change: it is the first thing that breaks if the companion column
+is renamed or dropped.
 
 ## Test evidence (scratch `QL_PHONG_KHAM_FIX2`, built from current main SQL)
 
@@ -97,7 +98,7 @@ successful `Them` in the demo flow) — they remain **unverified until the merge
 
 ## Still unverified until the schema-fix branch merges
 
-1. `sp_LichHen_Them/Sua/Xoa` end-to-end (blocked by the 515 bug above).
+1. `sp_LichHen_Them/Sua/Xoa` end-to-end after any schema rename (the 515 bug is fixed on main by supplying the companion flag; §5 of the demo re-verifies it).
 2. Everything, if the schema-fix branch changes any assumed name/model listed
    under "Schema-name assumptions" — re-run the demo after merging and fix the
    flagged JOINs/triggers if names moved.
