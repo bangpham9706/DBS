@@ -615,7 +615,7 @@ INSERT INTO LICH_SU_Y_TE (MA_LICH_HEN, DUONG_HUYET, CAN_NANG, THAN_NHIET, HUYET_
 (4, null, 18.5, 37.10, '95/60',  N'Viêm mũi họng cấp ở trẻ em'),
 (5, 5.20, 54.0, 36.70, '115/75', N'Viêm da tiếp xúc dị ứng');
 
--- 4.9. THUỐC (IDs: 1..7) + THUỐC_THAY_THẾ
+-- 4.9. THUỐC (IDs: 1..8) + THUỐC_THAY_THẾ
 INSERT INTO THUOC (TEN_THUOC, DON_VI_TINH, DON_GIA, SO_LUONG_TON, HUONG_DAN_SU_DUNG) VALUES
 (N'Omeprazole 20mg',     N'Viên', 5000,  500, N'Giảm tiết acid dạ dày, điều trị viêm loét dạ dày'),
 (N'Esomeprazole 40mg',   N'Viên', 12000, 300, N'Ức chế bơm proton điều trị trào ngược, viêm dạ dày'),
@@ -623,13 +623,16 @@ INSERT INTO THUOC (TEN_THUOC, DON_VI_TINH, DON_GIA, SO_LUONG_TON, HUONG_DAN_SU_D
 (N'Ibuprofen 400mg',     N'Viên', 3000,  400, N'Giảm đau, kháng viêm, hạ sốt'),
 (N'Amlodipine 5mg',      N'Viên', 4000,  600, N'Điều trị tăng huyết áp'),
 (N'Acetylcysteine 200mg',N'Gói',  3000,  450, N'Tiêu chất nhầy, giảm ho có đờm'),
-(N'Cetirizine 10mg',     N'Viên', 2500,  500, N'Kháng histamin điều trị dị ứng, nổi mề đay');
+(N'Cetirizine 10mg',     N'Viên', 2500,  500, N'Kháng histamin điều trị dị ứng, nổi mề đay'),
+(N'Loratadine 10mg',     N'Viên', 2500,  500, N'Kháng histamin điều trị dị ứng, nổi mề đay');
 
 INSERT INTO THUOC_THAY_THE (MA_THUOC, MA_THUOC_THAY_THE, GHI_CHU_THAY_THE) VALUES
 (1, 2, N'Thay thế khi cần tác dụng ức chế acid mạnh hơn'),
 (2, 1, N'Thuốc cùng nhóm PPI, chi phí thấp hơn'),
 (3, 4, N'Thay thế giảm đau hạ sốt (lưu ý không dùng nếu bệnh nhân loét dạ dày)'),
-(4, 3, N'Ưu tiên thay thế cho bệnh nhân có tiền sử đau dạ dày');
+(4, 3, N'Ưu tiên thay thế cho bệnh nhân có tiền sử đau dạ dày'),
+(7, 8, N'Thay thế kháng histamin khi dị ứng với cetirizine'),
+(8, 7, N'Thay thế kháng histamin, chi phí tương đương');
 
 -- 4.10. HÓA_ĐƠN (IDs: 1..5; PHI_KHAM_KHI_LAP = phí khám của bác sĩ tại thời điểm lập)
 INSERT INTO HOA_DON (MA_LICH_SU_Y_TE, PHUONG_THUC_TT, TRANG_THAI_TT, PHI_KHAM_KHI_LAP) VALUES
