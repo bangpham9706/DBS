@@ -1,8 +1,0 @@
-# OS / editor clutter
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
